@@ -1,6 +1,6 @@
 {
   "name": "floodlight",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Floodlight: test coverage and drift map for the platform's architecture",
   "main": "out/main/index.js",
