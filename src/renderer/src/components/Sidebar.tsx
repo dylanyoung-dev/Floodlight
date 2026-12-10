@@ -1,4 +1,4 @@
-export type View = 'map' | 'settings'
+export type View = 'map' | 'settings' | 'setup'
 
 export default function Sidebar({ view, onView }: { view: View; onView: (v: View) => void }): JSX.Element {
   return (

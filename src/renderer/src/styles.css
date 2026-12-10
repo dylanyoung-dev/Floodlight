@@ -118,7 +118,7 @@ a:hover { color: var(--lime-hover); }
 .ring .off { stroke: var(--line-2); }
 
 .chip { display: inline-flex; gap: 6px; align-items: baseline; padding: 6px 10px; border-radius: 6px; cursor: pointer; background: var(--surface); border: 1px solid var(--line-2); font-size: 12px; }
-.chip .mono { font-size: 11px; color: var(--muted-2); }
+.chip .chip-counts { font-size: 11px; color: var(--muted-2); }
 .chip.strong, .chip.partial { border-color: var(--lime-dim); }
 .chip.none { opacity: 0.5; }
 .chip.selected { border-color: var(--lime); box-shadow: 0 0 0 3px rgba(200, 242, 80, 0.14); }
@@ -161,3 +161,42 @@ a:hover { color: var(--lime-hover); }
 
 /* ---- update toast ---- */
 .update-banner { position: fixed; right: 20px; bottom: 20px; display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--raised); border: 1px solid var(--lime-dim); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); z-index: 10; }
+
+/* ---- welcome ---- */
+.welcome { flex: 1; display: grid; place-items: center; padding: 40px 20px; overflow: auto; }
+.welcome-card { width: min(560px, 100%); display: flex; flex-direction: column; gap: 16px; }
+.welcome-card h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
+.welcome-lede { margin: 0; font-size: 15px; color: var(--text-2); line-height: 1.5; }
+.welcome-lamp { position: relative; width: 120px; height: 84px; }
+.welcome-lamp .lamp { position: absolute; left: 50%; top: 0; width: 22px; height: 22px; margin-left: -11px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 24px rgba(200, 242, 80, 0.7); }
+.welcome-lamp .beam { position: absolute; left: 0; right: 0; top: 14px; bottom: 0; clip-path: polygon(44% 0, 56% 0, 100% 100%, 0 100%); background: linear-gradient(rgba(200, 242, 80, 0.45), rgba(200, 242, 80, 0)); }
+.welcome-steps { margin: 4px 0; padding: 0; list-style: none; counter-reset: step; display: flex; flex-direction: column; gap: 10px; }
+.welcome-steps li { counter-increment: step; position: relative; padding: 12px 14px 12px 48px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text-2); line-height: 1.5; }
+.welcome-steps li::before { content: counter(step); position: absolute; left: 14px; top: 12px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--lime-ink); background: var(--lime); }
+.welcome-steps b { color: var(--text); }
+.welcome-actions { display: flex; gap: 10px; }
+.welcome-actions .btn { padding: 8px 16px; }
+.welcome-error { padding: 8px 12px; border-radius: var(--radius); background: #2a1210; color: var(--bad); border: 1px solid #4a1d18; }
+
+/* ---- repo setup ---- */
+.setup { flex: 1; overflow: auto; padding: 20px 24px 60px; display: flex; flex-direction: column; gap: 22px; max-width: 1100px; }
+.setup-lede { margin: 0; color: var(--text-2); font-size: 14px; line-height: 1.5; }
+.setup-section { display: flex; flex-direction: column; gap: 10px; }
+.setup-head { display: flex; flex-direction: column; gap: 4px; }
+.setup-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.setup-head .muted { line-height: 1.5; }
+.setup-layer { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.setup-table td { padding: 4px; vertical-align: middle; }
+.setup-table .col-name { width: 240px; }
+.setup-table .col-layer { width: 170px; }
+.setup-table .col-x { width: 32px; }
+.input { width: 100%; background: var(--surface); color: var(--text); border: 1px solid var(--line-2); border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 12px; }
+.input.mono { font-family: 'Geist Mono Variable', monospace; }
+.input:focus { outline: none; border-color: var(--lime-dim); }
+select.input { padding: 4px 6px; }
+.match { display: flex; align-items: center; gap: 6px; }
+.match-tag { flex: none; width: 62px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.icon-btn { background: none; border: 0; color: var(--muted); font-size: 16px; cursor: pointer; padding: 2px 6px; border-radius: 4px; }
+.icon-btn:hover { color: var(--bad); background: var(--surface); }
+.small-btn { align-self: flex-start; font-size: 12px; padding: 4px 10px; }
+.setting-actions { display: flex; gap: 8px; }

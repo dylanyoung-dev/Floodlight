@@ -21,7 +21,7 @@ export default function TopBar({ snapshot, kind, onKind, busy, onRefresh }: Prop
             {snapshot.commit && ` @ ${snapshot.commit}`}
           </span>
         )}
-        <span className="pill">{snapshot?.sample ? 'Sample data · choose a repo in Settings' : 'Static parse · no tests run'}</span>
+        <span className="pill">Static parse · no tests run</span>
       </div>
       <div className="segmented" role="tablist" aria-label="Test kind">
         {(['all', ...KINDS] as const).map((k) => (

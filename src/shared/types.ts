@@ -10,8 +10,6 @@ export const KIND_LABEL: Record<Kind, string> = {
   e2e: 'E2E',
   tooling: 'Tooling'
 }
-// Short prefixes used on node cards: u520 s179 r16.
-export const KIND_SHORT: Record<Kind, string> = { unit: 'u', smoke: 's', regression: 'r', e2e: 'e', tooling: 't' }
 
 export type Counts = Partial<Record<Kind, number>>
 
@@ -81,14 +79,58 @@ export interface Edge {
   mocked?: boolean // a dashed blue line: the hop is mocked in tests
 }
 
+export const LAYER_NAME: Record<LayerId, string> = {
+  public: 'Public surface',
+  interfaces: 'Public interface',
+  internal: 'Internal service',
+  data: 'Datastore',
+  outside: 'Outside service',
+  shared: 'Shared package',
+  tooling: 'Tooling'
+}
+
+// ---- repo setup ----
+// How Floodlight reads one repo. Kept by Floodlight per repo on this machine
+// (%APPDATA%\floodlight\repos\<id>\config.json), never written into the repo.
+
+// One box on the map, and which test files count toward it.
+export interface SurfaceConfig {
+  id: string
+  name: string
+  layer: LayerId
+  group?: string
+  // Test files under these folders belong to this surface. Each file goes to the longest match.
+  paths?: string[]
+  // Or: test files that import any of these modules (counted in addition to their folder's surface).
+  // A file that vi.mock()s / jest.mock()s the module counts as mocked, otherwise as real.
+  imports?: string[]
+}
+
+// Test files under a folder are of this kind. Detected from Playwright projects. Longest path wins;
+// files no rule covers get their kind from the folder name.
+export interface KindRule {
+  path: string
+  kind: Kind
+  source?: string // where it came from, e.g. 'Playwright project "regression"'
+  surface?: string // count these tests toward this surface instead of their folder's
+}
+
+export interface RepoConfig {
+  version: 1
+  surfaces: SurfaceConfig[]
+  kindRules: KindRule[]
+  edges: Edge[]
+  detectedAt?: number
+  savedAt?: number
+}
+
 // A static parse of a repo: which tests exist and where. No tests are run to make one.
 export interface Snapshot {
   repo: string // display name
-  repoPath?: string // absolute path on this machine; absent for the sample
+  repoPath: string // absolute path on this machine
   branch?: string
   commit?: string
   takenAt: number
-  sample?: boolean
   surfaces: Surface[]
   edges: Edge[]
   gaps: Gap[]
@@ -115,7 +157,10 @@ export interface FloodlightApi {
   getSettings(): Promise<Settings>
   saveSettings(update: Partial<Settings>): Promise<Settings>
   pickRepo(): Promise<string | null>
-  getSnapshot(): Promise<{ snapshot: Snapshot; drift: Drift | null }>
+  getRepoConfig(): Promise<RepoConfig | null> // the current repo's setup; null until it's set up
+  detectRepoConfig(): Promise<RepoConfig | { error: string }> // a fresh draft setup from the repo
+  saveRepoConfig(config: RepoConfig): Promise<void>
+  getSnapshot(): Promise<{ snapshot: Snapshot | null; drift: Drift | null }> // null until a repo is set up and read
   refreshSnapshot(): Promise<{ snapshot: Snapshot; drift: Drift | null } | { error: string }>
   getUpdateState(): Promise<UpdateState>
   onUpdateState(cb: (s: UpdateState) => void): () => void

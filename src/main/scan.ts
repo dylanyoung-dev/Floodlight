@@ -1,45 +1,51 @@
 import { execFileSync } from 'child_process'
 import { existsSync, readdirSync, readFileSync } from 'fs'
 import { basename, join, relative, sep } from 'path'
-import type { Counts, Drift, Kind, LayerId, Snapshot, Surface } from '../shared/types'
+import type { Counts, Drift, Kind, KindRule, RepoConfig, Snapshot, Surface, SurfaceConfig } from '../shared/types'
 import { KINDS } from '../shared/types'
+import { SKIP_DIRS } from './detect'
 
-// A static parse of a repo: finds test files, works out their kind from the path, counts the tests
-// in each, and groups them into surfaces. No tests are run.
-//
-// Surfaces come from .floodlight.json in the repo root when there is one:
-//   { "surfaces": [{ "id": "api", "name": "API routes", "layer": "interfaces", "paths": ["apps/web/app/api"] }],
-//     "edges": [{ "from": "dashboard", "to": "api" }] }
-// Without it, each folder under apps/ and packages/ becomes a surface (or each top-level folder).
+// A static parse of a repo, following its setup (RepoConfig): finds test files, works out each one's
+// kind, counts the tests in it, and adds them to surfaces. No tests are run.
 
-const SKIP = new Set(['node_modules', '.git', 'dist', 'out', 'build', '.next', '.turbo', 'coverage', '.vercel'])
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/
 const TEST_CALL = /^\s*(?:it|test)(?:\.(?:only|skip|each\([^)]*\)))?\s*\(/gm
 
-interface SurfaceConfig {
-  id: string
-  name: string
-  layer: LayerId
-  group?: string
-  paths: string[]
-}
-interface RepoConfig {
-  surfaces?: SurfaceConfig[]
-  edges?: Snapshot['edges']
+const posix = (p: string): string => p.split(sep).join('/')
+const under = (file: string, dir: string): boolean => {
+  const d = dir.replace(/\/$/, '')
+  return d === '.' || file === d || file.startsWith(d + '/')
 }
 
-export function kindOf(path: string): Kind {
-  const p = path.split(sep).join('/').toLowerCase()
+// Folder-name guess, for files no kind rule covers.
+export function guessKind(path: string): Kind {
+  const p = posix(path).toLowerCase()
   if (/(^|\/)regression\//.test(p)) return 'regression'
-  if (/(^|\/)e2e\//.test(p)) return 'e2e'
-  if (/(^|\/)smoke\//.test(p) || /\.spec\.[cm]?[jt]sx?$/.test(p)) return 'smoke'
-  if (/(^|\/)(scripts|tools|tooling|\.claude|\.github)\//.test(p)) return 'tooling'
+  if (/(^|\/)(harness|helpers|scripts|tools|tooling|\.claude|\.github)\//.test(p)) return 'tooling'
+  if (/(^|\/)e2e\/specs?\//.test(p) || /(^|\/)smoke\//.test(p)) return 'smoke'
+  if (/\.spec\.[cm]?[jt]sx?$/.test(p)) return /(^|\/)e2e\//.test(p) ? 'e2e' : 'smoke'
   return 'unit'
+}
+
+// Longest matching rule wins.
+export function ruleFor(path: string, rules: KindRule[]): KindRule | undefined {
+  let best: KindRule | undefined
+  for (const r of rules) if (under(path, r.path) && (!best || r.path.length > best.path.length)) best = r
+  return best
+}
+
+export function kindOf(path: string, rules: KindRule[] = []): Kind {
+  return ruleFor(posix(path), rules)?.kind ?? guessKind(path)
 }
 
 export function countTests(source: string): number {
   return Math.max(1, (source.match(TEST_CALL) ?? []).length)
 }
+
+const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// A string literal naming the module or one of its subpaths: '@clerk/nextjs', "stripe", 'ai/rsc'.
+const importPattern = (mods: string[]): RegExp => new RegExp(`['"\`](?:${mods.map(escape).join('|')})(?:/[^'"\`]*)?['"\`]`)
+const mockPattern = (mods: string[]): RegExp => new RegExp(`\\b(?:vi|jest)\\.(?:mock|doMock)\\(\\s*['"\`](?:${mods.map(escape).join('|')})(?:/[^'"\`]*)?['"\`]`)
 
 function walk(dir: string, root: string, out: string[]): void {
   let entries
@@ -48,11 +54,14 @@ function walk(dir: string, root: string, out: string[]): void {
   } catch {
     return
   }
+  // A nested checkout (a git worktree such as .claude/worktrees/x, or a submodule) is a copy of
+  // code, not more of this repo: counting it would double the tests.
+  if (dir !== root && entries.some((e) => e.name === '.git')) return
   for (const e of entries) {
     if (e.isDirectory()) {
-      if (!SKIP.has(e.name)) walk(join(dir, e.name), root, out)
+      if (!SKIP_DIRS.has(e.name)) walk(join(dir, e.name), root, out)
     } else if (TEST_FILE.test(e.name)) {
-      out.push(relative(root, join(dir, e.name)))
+      out.push(posix(relative(root, join(dir, e.name))))
     }
   }
 }
@@ -65,71 +74,79 @@ function git(repo: string, args: string[]): string | undefined {
   }
 }
 
-function defaultSurfaces(repo: string): SurfaceConfig[] {
-  const found: SurfaceConfig[] = []
-  for (const [parent, layer] of [['apps', 'public'], ['packages', 'shared']] as const) {
-    const dir = join(repo, parent)
-    if (!existsSync(dir)) continue
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      if (e.isDirectory()) found.push({ id: `${parent}/${e.name}`, name: e.name, layer, paths: [`${parent}/${e.name}`] })
+function pathSurfaceFor(file: string, configs: SurfaceConfig[]): SurfaceConfig | undefined {
+  let best: SurfaceConfig | undefined
+  let len = -1
+  for (const c of configs) {
+    for (const p of c.paths ?? []) {
+      const prefix = p.replace(/\/$/, '')
+      if (under(file, prefix) && prefix.length > len) {
+        best = c
+        len = prefix.length
+      }
     }
   }
-  if (found.length) return found
-  return readdirSync(repo, { withFileTypes: true })
-    .filter((e) => e.isDirectory() && !SKIP.has(e.name) && !e.name.startsWith('.'))
-    .map((e) => ({ id: e.name, name: e.name, layer: 'internal' as LayerId, paths: [e.name] }))
+  return best
 }
 
-export function scanRepo(repo: string): Snapshot {
-  if (!existsSync(repo)) throw new Error(`${repo} doesn't exist`)
-  const cfgFile = join(repo, '.floodlight.json')
-  const cfg: RepoConfig = existsSync(cfgFile) ? JSON.parse(readFileSync(cfgFile, 'utf8')) : {}
-  const configs = cfg.surfaces?.length ? cfg.surfaces : defaultSurfaces(repo)
+const bump = (c: Counts, k: Kind, n: number): void => {
+  c[k] = (c[k] ?? 0) + n
+}
 
+export function scanRepo(repo: string, config: RepoConfig): Snapshot {
+  if (!existsSync(repo)) throw new Error(`${repo} doesn't exist`)
   const files: string[] = []
   walk(repo, repo, files)
 
   const surfaces = new Map<string, Surface>()
-  const other: Surface = { id: '_other', name: 'Everything else', layer: 'tooling', tests: {}, files: {} }
-  for (const c of configs) surfaces.set(c.id, { id: c.id, name: c.name, layer: c.layer, group: c.group, path: c.paths[0], tests: {}, files: {}, specs: [] })
+  for (const c of config.surfaces) surfaces.set(c.id, { id: c.id, name: c.name, layer: c.layer, group: c.group, path: c.paths?.[0] ?? c.imports?.join(', '), tests: {}, files: {}, specs: [] })
+  const other: Surface = { id: '_other', name: 'Everything else', layer: 'tooling', tests: {}, files: {}, specs: [] }
+  const importers = config.surfaces
+    .filter((c) => c.imports?.length)
+    .map((c) => ({ id: c.id, uses: importPattern(c.imports!), mocks: mockPattern(c.imports!) }))
 
   for (const f of files) {
-    const posix = f.split(sep).join('/')
-    // Longest matching path wins, so apps/web/app/api beats apps/web.
-    let best: SurfaceConfig | undefined
-    let bestLen = -1
-    for (const c of configs) {
-      for (const p of c.paths) {
-        const prefix = p.replace(/\/$/, '')
-        if ((posix === prefix || posix.startsWith(prefix + '/')) && prefix.length > bestLen) {
-          best = c
-          bestLen = prefix.length
-        }
-      }
-    }
-    const s = best ? surfaces.get(best.id)! : other
-    const kind = kindOf(posix)
-    let n = 1
+    let source = ''
     try {
-      n = countTests(readFileSync(join(repo, f), 'utf8'))
+      source = readFileSync(join(repo, f), 'utf8')
     } catch {
       /* unreadable: count the file as one test */
     }
-    s.tests[kind] = (s.tests[kind] ?? 0) + n
-    s.files![kind] = (s.files![kind] ?? 0) + 1
-    if (kind !== 'unit') s.specs?.push({ path: posix, kind, tests: n })
+    const n = countTests(source)
+    const rule = ruleFor(f, config.kindRules)
+    const kind = rule?.kind ?? guessKind(f)
+
+    // The file's own surface: the rule's, else its folder's.
+    const ownId = rule?.surface ?? pathSurfaceFor(f, config.surfaces)?.id
+    const own = (ownId && surfaces.get(ownId)) || other
+    bump(own.tests, kind, n)
+    bump(own.files!, kind, 1)
+    if (kind !== 'unit') own.specs!.push({ path: f, kind, tests: n })
+
+    // Surfaces it reaches through imports.
+    for (const imp of importers) {
+      if (imp.id === own.id || !imp.uses.test(source)) continue
+      const s = surfaces.get(imp.id)!
+      bump(s.tests, kind, n)
+      bump(s.files!, kind, 1)
+      s.reach ??= {}
+      if (imp.mocks.test(source)) s.reach.mocked = (s.reach.mocked ?? 0) + 1
+      else s.reach.real = (s.reach.real ?? 0) + 1
+    }
   }
   if (Object.keys(other.tests).length) surfaces.set(other.id, other)
 
+  const list = [...surfaces.values()]
+  const ids = new Set(list.map((s) => s.id))
   return {
     repo: basename(repo),
     repoPath: repo,
     branch: git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']),
     commit: git(repo, ['rev-parse', '--short', 'HEAD']),
     takenAt: Date.now(),
-    surfaces: [...surfaces.values()],
-    edges: cfg.edges ?? [],
-    gaps: [...surfaces.values()].filter((s) => Object.keys(s.tests).length === 0).map((s) => ({ text: `${s.name} has no tests`, missing: 1, of: 1 }))
+    surfaces: list,
+    edges: config.edges.filter((e) => ids.has(e.from) && ids.has(e.to)),
+    gaps: list.filter((s) => Object.keys(s.tests).length === 0).map((s) => ({ text: `${s.name} has no tests`, missing: 1, of: 1 }))
   }
 }
 

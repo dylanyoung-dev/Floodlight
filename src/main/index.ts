@@ -1,10 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
-import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import type { Drift, Settings, Snapshot, UpdateState } from '../shared/types'
-import { SAMPLE } from '../shared/sample'
+import type { Drift, RepoConfig, Settings, Snapshot, UpdateState } from '../shared/types'
 import { getSettings, saveSettings } from './settings'
 import { drift, scanRepo } from './scan'
+import { detectRepo } from './detect'
+import { getConfig, latestSnapshot, previousSnapshot, saveConfig, saveSnapshot } from './repos'
 import { checkForUpdatesNow, installUpdateNow, startUpdater, updateState } from './updater'
 import { log } from './log'
 import appIcon from '../../resources/icon.png?asset'
@@ -61,33 +61,24 @@ function createWindow(): void {
 }
 
 // ---- snapshots ----
-// The latest snapshot is kept in %APPDATA%\floodlight\snapshot.json, the one before it in
-// snapshot.prev.json, so drift survives restarts.
-const snapFile = (name: string): string => join(app.getPath('userData'), name)
-function readSnap(name: string): Snapshot | null {
-  try {
-    return existsSync(snapFile(name)) ? JSON.parse(readFileSync(snapFile(name), 'utf8')) : null
-  } catch {
-    return null
-  }
-}
-
-function currentSnapshot(): { snapshot: Snapshot; drift: Drift | null } {
-  const latest = readSnap('snapshot.json')
-  const settings = getSettings()
-  if (!latest || !settings.repoPath || latest.repoPath !== settings.repoPath) return { snapshot: SAMPLE, drift: null }
-  return { snapshot: latest, drift: drift(readSnap('snapshot.prev.json'), latest) }
+// Kept per repo by repos.ts, so switching repos keeps each one's history and drift.
+function currentSnapshot(): { snapshot: Snapshot | null; drift: Drift | null } {
+  const { repoPath } = getSettings()
+  const latest = repoPath && getConfig(repoPath) ? latestSnapshot(repoPath) : null
+  if (!repoPath || !latest) return { snapshot: null, drift: null }
+  return { snapshot: latest, drift: drift(previousSnapshot(repoPath), latest) }
 }
 
 function refresh(): { snapshot: Snapshot; drift: Drift | null } | { error: string } {
   const { repoPath } = getSettings()
   if (!repoPath) return { error: 'Choose a repo in Settings first.' }
+  const config = getConfig(repoPath)
+  if (!config) return { error: 'Set up this repo first.' }
   try {
-    const prev = readSnap('snapshot.json')
-    const next = scanRepo(repoPath)
-    if (prev) writeFileSync(snapFile('snapshot.prev.json'), JSON.stringify(prev))
-    writeFileSync(snapFile('snapshot.json'), JSON.stringify(next))
-    log.info(`scan: ${repoPath} @ ${next.commit ?? '?'}, ${next.surfaces.length} surfaces`)
+    const t = Date.now()
+    const next = scanRepo(repoPath, config)
+    const prev = saveSnapshot(repoPath, next)
+    log.info(`scan: ${repoPath} @ ${next.commit ?? '?'}, ${next.surfaces.length} surfaces in ${Date.now() - t} ms`)
     return { snapshot: next, drift: drift(prev, next) }
   } catch (err) {
     log.error('scan failed', err)
@@ -103,6 +94,24 @@ ipcMain.handle('settings:pickRepo', async () => {
   if (res.canceled || !res.filePaths[0]) return null
   saveSettings({ repoPath: res.filePaths[0] })
   return res.filePaths[0]
+})
+ipcMain.handle('repo:config', () => {
+  const { repoPath } = getSettings()
+  return repoPath ? getConfig(repoPath) : null
+})
+ipcMain.handle('repo:detect', () => {
+  const { repoPath } = getSettings()
+  if (!repoPath) return { error: 'Choose a repo first.' }
+  try {
+    return detectRepo(repoPath)
+  } catch (err) {
+    log.error('detect failed', err)
+    return { error: (err as Error).message }
+  }
+})
+ipcMain.handle('repo:saveConfig', (_e, config: RepoConfig) => {
+  const { repoPath } = getSettings()
+  if (repoPath) saveConfig(repoPath, config)
 })
 ipcMain.handle('snapshot:get', () => currentSnapshot())
 ipcMain.handle('snapshot:refresh', () => refresh())

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Counts, Drift, Kind, Snapshot, Surface } from '../../../shared/types'
-import { KIND_SHORT, KINDS, LAYERS, kindsCovered, total } from '../../../shared/types'
+import { KINDS, LAYERS, kindsCovered, total } from '../../../shared/types'
 import { fmt, signed } from '../util'
 
 interface Props {
@@ -95,10 +95,11 @@ export default function CoverageMap({ snapshot, drift, kind, selected, onSelect 
   )
 }
 
+// "538 unit · 179 smoke · 3 regression": counts by kind, in words.
 const shortCounts = (c: Counts): string =>
   KINDS.filter((k) => c[k])
-    .map((k) => `${KIND_SHORT[k]}${c[k]}`)
-    .join(' ')
+    .map((k) => `${fmt(c[k]!)} ${k}`)
+    .join(' · ')
 
 function reachText(s: Surface): string {
   const { real, mocked } = s.reach ?? {}
@@ -142,7 +143,7 @@ function Card({ s, kind, selected, onSelect, drift }: ItemProps & { drift?: Coun
       <KindRing counts={s.tests} />
       <span className="card-text">
         <b>{s.name}</b>
-        <span className="mono counts">{shortCounts(s.tests) || 'no tests'}</span>
+        <span className="counts">{shortCounts(s.tests) || 'no tests'}</span>
         <span className="reach">{reachText(s)}</span>
       </span>
       {moved !== 0 && <span className={`drift ${moved > 0 ? 'up' : 'down'}`} title="Change since the previous snapshot">{signed(moved)}</span>}
@@ -153,7 +154,7 @@ function Card({ s, kind, selected, onSelect, drift }: ItemProps & { drift?: Coun
 function Chip({ s, kind, selected, onSelect }: ItemProps): JSX.Element {
   return (
     <button type="button" data-surface={s.id} className={`chip ${level(s, kind)}${selected ? ' selected' : ''}`} onClick={() => onSelect(s.id)}>
-      <b>{s.name}</b> <span className="mono">{shortCounts(s.tests) || fmt(0)}</span>
+      <b>{s.name}</b> <span className="chip-counts">{shortCounts(s.tests) || 'no tests'}</span>
     </button>
   )
 }

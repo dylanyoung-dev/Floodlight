@@ -16,40 +16,37 @@ npm test           # vitest
 npm run typecheck
 ```
 
-Until a repo is chosen in **Settings**, the map shows the sample snapshot from the design.
+On first launch a welcome screen asks for the repo to map. Change it any time in **Settings**.
 
-## Mapping a repo
+## Setting up a repo
 
-Floodlight finds `*.test.*` and `*.spec.*` files and works out the kind from the path (`regression/`,
-`e2e/`, `smoke/` or a `.spec` file, `scripts/` or `.github/` for tooling, otherwise unit).
+When you choose a repo, Floodlight looks at it and drafts a setup for you to check on the **Set up** screen:
 
-By default each folder under `apps/` and `packages/` is a surface. To name surfaces, put them in layers
-and draw lines, add `.floodlight.json` at the repo root:
+- **Surfaces** (the boxes on the map): each app and package; Next.js API routes; Lambdas; the Playwright
+  suite; and datastores and outside services found in `package.json` dependencies (Postgres, DynamoDB, S3,
+  Clerk, Stripe, SES, KMS, AI SDKs, Sanity and others).
+- **Test kinds**: read from the Playwright projects in `playwright.config.*` (e.g. `specs/regression` is
+  regression, `specs/control-plane` smoke). For each, choose which surface those specs exercise.
 
-```json
-{
-  "surfaces": [
-    { "id": "dashboard", "name": "Dashboard UI", "layer": "public", "group": "Control Plane · Vercel", "paths": ["apps/orchestrator/app/(dashboard)"] },
-    { "id": "api", "name": "API routes", "layer": "interfaces", "paths": ["apps/orchestrator/app/api"] },
-    { "id": "neon", "name": "Neon Postgres", "layer": "data", "paths": ["packages/db"] }
-  ],
-  "edges": [
-    { "from": "dashboard", "to": "api" },
-    { "from": "api", "to": "neon", "label": "real" }
-  ]
-}
-```
+A test file counts toward the surface whose folder holds it (deepest folder wins). Surfaces matched by
+package instead count every test that imports the package, as **mocked** if the test `vi.mock()`s it and
+**real** otherwise. API routes are matched by import through the app's tsconfig alias (`@/app/api`),
+because route tests usually live in `tests/` or `features/`, not beside the route.
 
-Layers: `public`, `interfaces`, `internal`, `data`, `outside`, `shared`, `tooling`.
+Files no kind rule covers get their kind from the folder name: `regression/`, `e2e/`, `harness/` or
+`scripts/` (tooling), otherwise unit. Nested checkouts such as git worktrees are skipped.
+
+The setup is kept by Floodlight, never written into the repo: `%APPDATA%\floodlight\repos\<id>\config.json`,
+beside that repo's snapshots. Change it any time from **Settings › Edit setup**.
 
 ## Layout
 
 | | |
 | --- | --- |
-| `src/main` | Electron main process: window, IPC, settings, repo scanner (`scan.ts`), auto-updater |
+| `src/main` | Electron main process: window, IPC, settings, repo setup detection (`detect.ts`), scanner (`scan.ts`), per-repo storage (`repos.ts`), auto-updater |
 | `src/preload` | The `window.floodlight` bridge |
-| `src/renderer` | React UI: sidebar, top bar, summary and gaps, strata map, detail pane, settings |
-| `src/shared` | Types and the sample snapshot |
+| `src/renderer` | React UI: welcome, repo setup, strata map, detail pane, settings |
+| `src/shared` | Types shared by main and renderer |
 | `scripts` | `release.mjs`, `r2.mjs` (Cloudflare R2), `make-icons.mjs` |
 
 ## Release
