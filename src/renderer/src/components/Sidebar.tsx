@@ -1,4 +1,14 @@
 import type { ProjectSummary } from '../../../shared/types'
+import type { GroupBy } from '../flow/layout'
+
+// The map's views, as sub-items of Map.
+// (Each with an icon: 24×24, 2px stroke, like the rest of the nav.)
+export const MAP_VIEWS: { id: GroupBy; label: string; hint: string; icon: string }[] = [
+  { id: 'flow', label: 'Flow', hint: 'Laid out from the links: the architecture diagram', icon: 'M5 6h4v4H5zM15 14h4v4h-4zM15 4h4v4h-4zM9 8h3v8h3M12 6h3' },
+  { id: 'cicd', label: 'CI/CD', hint: 'The workflows in .github/workflows and the nodes each one touches', icon: 'M6 3v12M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9' },
+  { id: 'reach', label: 'Audiences', hint: 'The layers, with the public parts split by who uses them: customers, staff, developers…', icon: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8' },
+  { id: 'layer', label: 'Layers', hint: 'Arranged by hand, by layer', icon: 'M12 2 2 7l10 5 10-5zM2 17l10 5 10-5M2 12l10 5 10-5' }
+]
 
 export type View = 'map' | 'specs' | 'gaps' | 'project' | 'new-project' | 'settings'
 
@@ -8,6 +18,8 @@ interface Props {
   projects: ProjectSummary[]
   activeId: string | null
   onSwitch: (id: string, then?: View) => void
+  mapView: GroupBy
+  onMapView: (v: GroupBy) => void
 }
 
 // Icon paths from the design (24×24, 2px stroke).
@@ -19,9 +31,9 @@ const ICON = {
   gear: 'M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1'
 }
 
-function Icon({ d, children }: { d?: string; children?: JSX.Element }): JSX.Element {
+function Icon({ d, children, size = 16 }: { d?: string; children?: JSX.Element; size?: number }): JSX.Element {
   return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {d && <path d={d} />}
       {children}
     </svg>
@@ -37,7 +49,7 @@ const Gear = (): JSX.Element => (
 // A colour per project, in order: lime, blue, amber, coral, violet.
 const DOTS = ['#C8F250', '#8AB4FF', '#F2B950', '#FF7A6B', '#B79CFF']
 
-export default function Sidebar({ view, onView, projects, activeId, onSwitch }: Props): JSX.Element {
+export default function Sidebar({ view, onView, projects, activeId, onSwitch, mapView, onMapView }: Props): JSX.Element {
   const item = (v: View, label: string, d: string): JSX.Element => (
     <button type="button" className={`nav-item${view === v ? ' active' : ''}`} onClick={() => onView(v)} title={label}>
       <Icon d={d} />
@@ -61,6 +73,21 @@ export default function Sidebar({ view, onView, projects, activeId, onSwitch }: 
       {activeId && (
         <>
           {item('map', 'Map', ICON.map)}
+          <div className="nav-sub" role="group" aria-label="Map views">
+            {MAP_VIEWS.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                className={`nav-subitem${view === 'map' && mapView === m.id ? ' active' : ''}`}
+                onClick={() => (onMapView(m.id), onView('map'))}
+                title={m.hint}
+                aria-current={view === 'map' && mapView === m.id ? 'page' : undefined}
+              >
+                <Icon d={m.icon} size={14} />
+                <span className="nav-text">{m.label}</span>
+              </button>
+            ))}
+          </div>
           {item('specs', 'Tests', ICON.specs)}
           {item('gaps', 'Gaps', ICON.gaps)}
         </>

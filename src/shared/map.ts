@@ -13,7 +13,7 @@ export interface BuiltinGroup {
   audience?: Audience
 }
 
-// Floodlight's groups as "Group by: Who reaches it" draws them, top row first.
+// Floodlight's groups as the Audiences map draws them, top row first.
 export const BUILTIN_GROUPS: BuiltinGroup[] = [
   ...AUDIENCES.map((a) => ({ id: `who-${a.id}`, label: a.label, hint: a.hint, layer: 'public' as LayerId, audience: a.id })),
   { id: 'interfaces', label: 'Front doors', hint: 'public endpoints, anything on the internet can call these', layer: 'interfaces' },

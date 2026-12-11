@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Settings, UpdateState } from '../../../shared/types'
 import ClaudeSettings from './ClaudeSettings'
+import { lineShow, lineStyle } from '../flow/FlowMap'
 
 interface Props {
   settings: Settings | null
@@ -15,6 +16,11 @@ export default function SettingsView({ settings, onChange }: Props): JSX.Element
     void window.floodlight.getUpdateState().then(setUpdate)
     return window.floodlight.onUpdateState(setUpdate)
   }, [])
+
+  const [style, setStyle] = useState(lineStyle)
+  const [show, setShow] = useState(lineShow)
+  const pickStyle = (v: typeof style): void => (setStyle(v), localStorage.setItem('floodlight.lineStyle', v))
+  const pickShow = (v: typeof show): void => (setShow(v), localStorage.setItem('floodlight.lines', v))
 
   const setTarget = async (runTarget: Settings['runTarget']): Promise<void> => onChange(await window.floodlight.saveSettings({ runTarget }))
 
@@ -35,6 +41,41 @@ export default function SettingsView({ settings, onChange }: Props): JSX.Element
                 {t === 'uat' ? 'UAT' : 'Local'}
               </button>
             ))}
+          </div>
+        </section>
+        <section className="setting">
+          <h3>Layer maps</h3>
+          <p className="muted">How lines are drawn on the Audiences and Layers maps.</p>
+          <div className="setting-row">
+            <span>Lines</span>
+            <div className="segmented">
+              {(
+                [
+                  ['curved', 'Curved'],
+                  ['straight', 'Straight']
+                ] as const
+              ).map(([v, label]) => (
+                <button key={v} type="button" className={style === v ? 'on' : ''} onClick={() => pickStyle(v)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="setting-row">
+            <span>Show</span>
+            <div className="segmented">
+              {(
+                [
+                  ['focus', 'Links on hover', "Every line grey; a node's own light up when you hover or select it"],
+                  ['groups', 'Links between groups', 'One line per pair of groups until you pick something'],
+                  ['all', 'All links', 'Every line in colour']
+                ] as const
+              ).map(([v, label, hint]) => (
+                <button key={v} type="button" className={show === v ? 'on' : ''} title={hint} onClick={() => pickShow(v)}>
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         </section>
         <ClaudeSettings settings={settings} onChange={onChange} />

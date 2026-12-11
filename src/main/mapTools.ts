@@ -1,6 +1,8 @@
-import type { Audience, MapLayout, NodeRole, ProjectConfig, SectionConfig, Snapshot, Surface, Tech } from '../shared/types'
-import { LAYERS, TECH_SERVICES, TECH_TYPES, total } from '../shared/types'
+import type { Edge, LinkKind, LinkTiming, Audience, MapLayout, NodeCategory, NodeRole, ProjectConfig, SectionConfig, Snapshot, Surface, Tech } from '../shared/types'
+import { LINK_KINDS, timingOf, LAYERS, TECH_SERVICES, TECH_TYPES, categoryOf, total } from '../shared/types'
 import { BUILTIN_GROUPS, builtinGroupOf, targetOf } from '../shared/map'
+import { parseRoutes } from '../shared/openapi'
+import { applyGroups, checkSchema, mergeSchema, summaryOf, type NodeSchema } from '../shared/schema'
 
 // The map's groups and nodes as tools for Claude (see mcpServer.ts). A node is a section of the project
 // configuration; a group is one of Floodlight's (from a node's layer) or one the person added (layout.json).
@@ -12,6 +14,8 @@ export interface MapOps {
   layout(): MapLayout
   saveProject(c: ProjectConfig): { ok: true; config: ProjectConfig } | { error: string }
   saveLayout(l: MapLayout): void
+  getSchema(node: string): NodeSchema | null // a node's schema (see shared/schema.ts)
+  saveSchema(node: string, schema: NodeSchema | null): void // null: remove it
 }
 
 type Args = Record<string, unknown>
@@ -28,6 +32,11 @@ const GROUP_PROP = {
 const TECH_PROPS = {
   type: { type: ['string', 'null'], enum: [...TECH_TYPES, null], description: 'The broad kind of node (get_node_types). null clears it.' },
   stack: { type: 'array', items: { type: 'string' }, description: 'What it is built on, specific first-class names (Next.js, Cloudflare Workers, Neon, DynamoDB…), shown as icons. Replaces the whole list; [] clears it.' },
+  category: {
+    type: ['string', 'null'],
+    enum: ['product', 'integration', 'code', null],
+    description: "What it is to the product: product (built into the platform), integration (a third-party service the product connects to for its customers, e.g. a CMS like Contentful), code (shared libraries, test suites, scripts). The flow map shows product nodes and the rest on request. null goes back to the default (code for shared and tooling, else product)."
+  },
   role: {
     type: ['string', 'null'],
     enum: ['entry', 'service', 'end', null],
@@ -107,14 +116,20 @@ export const MAP_TOOLS = [
   {
     name: 'link_nodes',
     description:
-      'Link two nodes, which draws a line on the map from one to the other: "from" uses, calls or depends on "to". Linking an already linked pair changes its label or mocked flag. Lines Floodlight found from tests (fromTests in get_map) are already there.',
+      'Link two nodes, which draws a line on the map from one to the other: "from" uses, calls or depends on "to". Linking an already linked pair updates it: only the fields given change (null clears one). Also describes the link: how (kind), when (timing), what it uses (endpoints: API routes, events, queues, tables), a schedule for batch work, and notes. Read the code to fill these in. A line Floodlight found from tests (fromTests in get_map) becomes a link of yours when you describe it.',
     inputSchema: {
       type: 'object',
       properties: {
         from: { type: 'string', description: 'The node that uses the other.' },
         to: { type: 'string', description: 'The node it uses.' },
         label: { type: 'string', description: 'Shown on the line, e.g. "REST", "queue", "reads".' },
-        mocked: { type: 'boolean', description: 'A dashed line: this hop is mocked in tests.' }
+        mocked: { type: 'boolean', description: 'A dashed line: this hop is mocked in tests.' },
+        kind: { type: ['string', 'null'], enum: [...LINK_KINDS.map((k) => k.id), null], description: 'How "from" reaches "to": api, webhook, event, queue, stream, database, storage, job (scheduled), sdk (a library call).' },
+        timing: { type: ['string', 'null'], enum: ['realtime', 'async', 'batch', null], description: "When: realtime (request and response), async (soon after, through an event, queue or stream), batch (on a schedule). Leave it out when the kind implies it (api, webhook, database, sdk: realtime; event, queue, stream, storage: async; job: batch)." },
+        spec: { type: ['string', 'null'], description: 'For an api or webhook link: the routes it calls, as OpenAPI-style YAML. A paths: map of path → method → { summary, parameters, requestBody, responses }, e.g. "paths:\n  /v1/track:\n    post:\n      summary: Record an event". Only the routes this link uses, not the whole API. Replaces the spec.' },
+        endpoints: { type: ['array', 'null'], items: { type: 'string' }, description: 'For other links: what it uses, e.g. events, queues, tables or buckets. Replaces the list.' },
+        schedule: { type: ['string', 'null'], description: 'For batch work: when it runs, e.g. "every 5 minutes" or "cron(0 2 * * ? *)".' },
+        notes: { type: ['string', 'null'], description: 'Anything else worth knowing about the link.' }
       },
       required: ['from', 'to']
     }
@@ -128,10 +143,96 @@ export const MAP_TOOLS = [
     name: 'delete_group',
     description: "Delete a group you added. Its nodes go back to Floodlight's groups (by their layer).",
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
+  },
+  {
+    name: 'set_node_schema',
+    description: [
+      "Give a node (usually a database) its schema, which Floodlight draws as the node's own level: an ERD for a relational schema, key cards for a document or key-value one.",
+      "Floodlight doesn't read schemas itself: read them from wherever they are (SQL migrations replayed in order, ORM models such as Prisma or Drizzle, Terraform, CloudFormation, DDL, a live database) and convert them to one of these shapes, in JSON:",
+      'relational: { kind: "relational", source?, notes?, tables: [{ name, group?, description?, columns: [{ name, type?, pk?, nullable? (false = NOT NULL), unique?, default?, references?: { table, column?, onDelete? }, description? }], indexes?: [{ name?, columns: [..], unique? }] }] }',
+      'document: { kind: "document", source?, notes?, collections: [{ name, group?, description?, partitionKey?: { name, type? }, sortKey?: { name, type? }, attributes?: [{ name, type?, description? }], indexes?: [{ name, partitionKey?, sortKey?, projection? }], ttl?, notes? }] }',
+      'source says where it was read from (a file path). Give the schema as it is now: after every migration, without dropped tables or columns. For a big schema, send the tables in parts with mode "merge" (same-named tables are replaced); mode "replace" (the default) starts over.',
+      'group puts a table in a tree of groups, by its path: "Billing" or "Content/Pages". Floodlight shows one level at a time (groups as boxes, with the keys between them), so group a schema of more than about 25 tables by what the tables are for (its domains); group_schema regroups without sending the schema again.'
+    ].join('\n'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The node (see get_map).' },
+        schema: { type: 'object', description: 'The schema, in one of the shapes above.' },
+        mode: { type: 'string', enum: ['replace', 'merge'], description: 'replace (default) or merge (add to what is there).' }
+      },
+      required: ['id', 'schema']
+    }
+  },
+  {
+    name: 'group_schema',
+    description:
+      'Put tables (or collections) of a node\'s schema in groups, a tree by path ("Billing", "Content/Pages"), without sending the schema again. groups maps each path to the names that go there; "" takes them out of their group. Tables not named keep theirs.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' }, groups: { type: 'object', additionalProperties: { type: 'array', items: { type: 'string' } }, description: '{ "Billing": ["plans", "invoices"], "Content/Pages": ["pages", "blocks"] }' } },
+      required: ['id', 'groups']
+    }
+  },
+  {
+    name: 'get_node_schema',
+    description: "A node's schema, as set with set_node_schema.",
+    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
+  },
+  {
+    name: 'clear_node_schema',
+    description: "Remove a node's schema.",
+    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
   }
 ]
 
 const pct = (c?: Surface['coverage']): number | null => (c?.files ? Math.round((c.tested / c.files) * 100) : null)
+
+// A link as the tools show it: its ends, and whatever describes it.
+export function linkOut(e: Edge): Record<string, unknown> {
+  const t = timingOf(e)
+  return {
+    from: e.from,
+    to: e.to,
+    ...(e.label ? { label: e.label } : {}),
+    ...(e.mocked ? { mocked: true } : {}),
+    ...(e.auto ? { fromTests: true } : {}),
+    ...(e.kind ? { kind: e.kind } : {}),
+    ...(t.timing ? { timing: t.timing, ...(t.implied ? { timingFromKind: true } : {}) } : {}),
+    ...(e.spec ? { spec: e.spec, routes: parseRoutes(e.spec).routes.map((r) => `${r.method} ${r.path}${r.summary ? ` (${r.summary})` : ''}`) } : {}),
+    ...(e.endpoints?.length ? { endpoints: e.endpoints } : {}),
+    ...(e.schedule ? { schedule: e.schedule } : {}),
+    ...(e.notes ? { notes: e.notes } : {})
+  }
+}
+
+// The details given to link_nodes: only the fields present change; null (or empty) clears one.
+function linkDetails(a: Record<string, unknown>): Partial<Edge> {
+  const out: Partial<Edge> = {}
+  const given = (k: string): boolean => Object.prototype.hasOwnProperty.call(a, k)
+  const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+  if (given('kind')) {
+    if (a.kind != null && a.kind !== '' && !LINK_KINDS.some((k) => k.id === a.kind)) throw new Error(`"${String(a.kind)}" isn't a kind of link. Use ${LINK_KINDS.map((k) => k.id).join(', ')}.`)
+    out.kind = (text(a.kind) as LinkKind | undefined) ?? undefined
+  }
+  if (given('timing')) {
+    if (a.timing != null && a.timing !== '' && !['realtime', 'async', 'batch'].includes(String(a.timing))) throw new Error(`"${String(a.timing)}" isn't a timing. Use realtime, async or batch.`)
+    out.timing = (text(a.timing) as LinkTiming | undefined) ?? undefined
+  }
+  if (given('endpoints')) {
+    const list = Array.isArray(a.endpoints) ? a.endpoints.map((x) => String(x).trim()).filter(Boolean) : []
+    out.endpoints = list.length ? list : undefined
+  }
+  if (given('spec')) {
+    const spec = typeof a.spec === 'string' && a.spec.trim() ? a.spec.replace(/\s+$/, '') : undefined
+    const r = parseRoutes(spec)
+    if (r.error) throw new Error(`The spec isn't readable: ${r.error}`)
+    out.spec = spec
+  }
+  if (given('schedule')) out.schedule = text(a.schedule)
+  if (given('notes')) out.notes = text(a.notes)
+  return out
+}
 
 export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
   const project = ops.project()
@@ -156,6 +257,7 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       stack: c.tech?.stack ?? [],
       ...(c.blurb ? { blurb: c.blurb } : {}),
       ...(c.role ? { role: c.role } : {}),
+      category: categoryOf(c),
       tests: s ? total(s.tests) : 0,
       filesTestedPct: pct(s?.coverage),
       ...(c.source === 'user' ? { addedByHand: true } : {})
@@ -180,6 +282,11 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
     if (a.role === null || a.role === undefined || a.role === '') return undefined
     if (!['entry', 'service', 'end'].includes(str(a.role))) throw new Error(`"${str(a.role)}" isn't a role. Roles: entry, service, end.`)
     return str(a.role) as NodeRole
+  }
+  const categoryArg = (): NodeCategory | undefined => {
+    if (a.category === null || a.category === undefined || a.category === '') return undefined
+    if (!['product', 'integration', 'code'].includes(str(a.category))) throw new Error(`"${str(a.category)}" isn't a classification. Use product, integration or code.`)
+    return str(a.category) as NodeCategory
   }
   const unknownStack = (t?: Tech): string[] => (t?.stack ?? []).filter((x) => !SERVICES.has(x))
   // Puts a node in a group: a layer in the configuration for Floodlight's groups, a place in layout.json
@@ -213,7 +320,7 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       ]
         .map((g) => ({ ...g, nodes: nodes.filter((n) => n.group === g.id).map((n) => n.id) }))
         .filter((g) => g.kind === 'yours' || g.nodes.length)
-      const lines = (snap?.edges ?? []).map((e) => ({ from: e.from, to: e.to, ...(e.label ? { label: e.label } : {}), ...(e.mocked ? { mocked: true } : {}), ...(e.auto ? { fromTests: true } : {}) }))
+      const lines = (snap?.edges ?? []).map(linkOut)
       const off = project.sections.filter((c) => !c.enabled)
       return {
         project: { id: project.id, name: project.name, commit: snap?.commit ?? null, branch: snap?.branch ?? null },
@@ -234,8 +341,10 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
     case 'get_node': {
       const c = find(str(a.id))
       const s = counted.get(c.id)
+      const sch = ops.getSchema(c.id)
       return {
         ...node(c),
+        ...(sch ? { schema: summaryOf(c.id, sch) } : {}),
         onMap: c.enabled,
         paths: c.paths ?? [],
         imports: c.imports ?? [],
@@ -243,8 +352,8 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
         testsByKind: s?.tests ?? {},
         testFilesByKind: s?.files ?? {},
         coverage: s?.coverage ? { files: s.coverage.files, tested: s.coverage.tested, untestedSample: (s.coverage.untested ?? []).slice(0, 20) } : null,
-        linesOut: (snap?.edges ?? []).filter((e) => e.from === c.id).map((e) => e.to),
-        linesIn: (snap?.edges ?? []).filter((e) => e.to === c.id).map((e) => e.from),
+        linesOut: (snap?.edges ?? []).filter((e) => e.from === c.id).map(linkOut),
+        linesIn: (snap?.edges ?? []).filter((e) => e.to === c.id).map(linkOut),
         inside: (snap?.children?.[c.id] ?? []).map((k) => ({ id: k.id, name: k.name, tests: total(k.tests) }))
       }
     }
@@ -253,7 +362,7 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       if (!label) throw new Error('Give the node a name.')
       const tech = techOf(undefined)
       const id = freeId(`s-${slug(label)}`, new Set(project.sections.map((x) => x.id)))
-      let c: SectionConfig = { id, name: label, layer: 'internal', enabled: true, source: 'user', ...(tech ? { tech } : {}), ...(str(a.blurb) ? { blurb: str(a.blurb) } : {}), ...(roleOf() ? { role: roleOf() } : {}) }
+      let c: SectionConfig = { id, name: label, layer: 'internal', enabled: true, source: 'user', ...(tech ? { tech } : {}), ...(str(a.blurb) ? { blurb: str(a.blurb) } : {}), ...(roleOf() ? { role: roleOf() } : {}), ...(categoryArg() ? { category: categoryArg() } : {}) }
       if (list(a.paths)?.length) c.paths = list(a.paths)
       if (list(a.imports)?.length) c.imports = list(a.imports)
       const placed = place(c, str(a.group) || 'internal', layout)
@@ -269,6 +378,7 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       c = { ...c, ...(str(a.name) ? { name: str(a.name) } : {}), ...(has(a, 'blurb') ? { blurb: str(a.blurb) || undefined } : {}) }
       if (has(a, 'type') || has(a, 'stack')) c.tech = tech
       if (has(a, 'role')) c.role = roleOf()
+      if (has(a, 'category')) c.category = categoryArg()
       if (has(a, 'paths')) c.paths = list(a.paths)?.length ? list(a.paths) : undefined
       if (has(a, 'imports')) c.imports = list(a.imports)?.length ? list(a.imports) : undefined
       let l = layout
@@ -290,19 +400,49 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       if (layout.members[c.id]) ops.saveLayout({ ...layout, members: Object.fromEntries(Object.entries(layout.members).filter(([k]) => k !== c.id)) })
       return { removed: c.name, how: drop ? 'deleted' : 'turned off (Project configuration → Sections turns it back on)' }
     }
+    case 'set_node_schema': {
+      const c = find(str(a.id))
+      const r = checkSchema(a.schema)
+      if (!r.schema) throw new Error(`The schema can't be used: ${r.errors.slice(0, 8).join(' ')}${r.errors.length > 8 ? ` (and ${r.errors.length - 8} more)` : ''}`)
+      const next = { ...(a.mode === 'merge' ? mergeSchema(ops.getSchema(c.id), r.schema) : r.schema), updatedAt: Date.now() }
+      ops.saveSchema(c.id, next)
+      const sum = summaryOf(c.id, next)
+      return { saved: { node: c.name, kind: sum.kind, [sum.kind === 'relational' ? 'tables' : 'collections']: sum.count }, ...(r.warnings.length ? { warnings: r.warnings.slice(0, 30) } : {}) }
+    }
+    case 'group_schema': {
+      const c = find(str(a.id))
+      const old = ops.getSchema(c.id)
+      if (!old) throw new Error(`${c.name} has no schema yet (set_node_schema gives it one).`)
+      if (!a.groups || typeof a.groups !== 'object' || Array.isArray(a.groups)) throw new Error('groups is an object: { "<group path>": ["<table>", …] }.')
+      const r = applyGroups(old, a.groups as Record<string, unknown>)
+      ops.saveSchema(c.id, { ...r.schema, updatedAt: Date.now() })
+      const items: { group?: string }[] = r.schema.kind === 'relational' ? r.schema.tables : r.schema.collections
+      return { moved: r.moved, ...(r.unknown.length ? { notInSchema: r.unknown } : {}), ungrouped: items.filter((t) => !t.group).length, groups: [...new Set(items.flatMap((t) => (t.group ? [t.group] : [])))].sort() }
+    }
+    case 'get_node_schema': {
+      const c = find(str(a.id))
+      return ops.getSchema(c.id) ?? { none: `${c.name} has no schema yet (set_node_schema gives it one).` }
+    }
+    case 'clear_node_schema': {
+      const c = find(str(a.id))
+      ops.saveSchema(c.id, null)
+      return { cleared: c.name }
+    }
     case 'link_nodes': {
       const from = find(str(a.from))
       const to = find(str(a.to))
       if (from.id === to.id) throw new Error("A node can't link to itself.")
       const had = project.edges.find((e) => e.from === from.id && e.to === to.id)
-      const line = {
-        ...(had ?? { from: from.id, to: to.id }),
+      const auto = snap?.edges.find((e) => e.auto && e.from === from.id && e.to === to.id)
+      const line: Edge = {
+        ...(had ?? { from: from.id, to: to.id, ...(auto?.label ? { label: auto.label } : {}), ...(auto?.mocked ? { mocked: true } : {}) }),
         ...(has(a, 'label') ? { label: str(a.label) || undefined } : {}),
-        ...(has(a, 'mocked') ? { mocked: a.mocked === true || undefined } : {})
+        ...(has(a, 'mocked') ? { mocked: a.mocked === true || undefined } : {}),
+        ...linkDetails(a)
       }
       const r = ops.saveProject({ ...project, edges: had ? project.edges.map((e) => (e === had ? line : e)) : [...project.edges, line] })
       if ('error' in r) throw new Error(r.error)
-      return { [had ? 'updated' : 'linked']: { from: from.name, to: to.name, ...(line.label ? { label: line.label } : {}), ...(line.mocked ? { mocked: true } : {}) } }
+      return { [had ? 'updated' : 'linked']: { ...linkOut(line), from: from.name, to: to.name } }
     }
     case 'unlink_nodes': {
       const from = str(a.from)

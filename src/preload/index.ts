@@ -40,7 +40,11 @@ const api: FloodlightApi = {
   onUpdateState: (cb) => listen<[UpdateState]>('update', cb),
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   installUpdate: () => ipcRenderer.invoke('update:install'),
-  openExternal: (url) => ipcRenderer.invoke('shell:open', url)
+  openExternal: (url) => ipcRenderer.invoke('shell:open', url),
+  getPipelines: () => ipcRenderer.invoke('pipelines:get'),
+  getSchemas: () => ipcRenderer.invoke('schema:list'),
+  getSchema: (node) => ipcRenderer.invoke('schema:get', node),
+  onSchema: (cb) => listen<[string]>('schema', cb)
 }
 
 contextBridge.exposeInMainWorld('floodlight', api)

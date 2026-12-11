@@ -17,6 +17,7 @@ interface Props {
   onLink: (from: string, to: string) => void
   onUnlink: (from: string, to: string) => void
   onMocked: (from: string, to: string, mocked: boolean) => void
+  onDetails?: (from: string, to: string) => void // open the link's own pane: how, when, what it uses
   onSelect: (id: string) => void
 }
 
@@ -66,6 +67,11 @@ export default function Links(p: Props): JSX.Element {
           {name.get(other)}
           {e.label && <span className="link-label">{e.label}</span>}
         </button>
+        {p.onDetails && (
+          <button type="button" className="link-more" onClick={() => p.onDetails!(e.from, e.to)} title="The link's details: how, when, what it uses" aria-label={`Details of the link with ${name.get(other)}`}>
+            ›
+          </button>
+        )}
         {mine ? (
           <>
             <button type="button" className={`link-tag ${e.mocked ? 'mocked' : 'real'}`} onClick={() => p.onMocked(e.from, e.to, !e.mocked)} title="Real or mocked in tests: click to switch">

@@ -44,6 +44,7 @@ export interface ArchLine {
   count: number // links it stands for
   mocked: boolean // every one of them is mocked
   label?: string // the link's own label, when it stands for one
+  links: { from: string; to: string }[] // the links it stands for, by their own ends
   points: { x: number; y: number }[] // absolute
 }
 
@@ -91,9 +92,10 @@ export function plan(surfaces: Surface[], links: Link[], by: CollapseBy, open: S
     const had = lines.get(id)
     if (had) {
       had.count++
+      had.links.push({ from: e.from, to: e.to })
       had.mocked &&= !!e.mocked
       had.label = undefined
-    } else lines.set(id, { id, from, to, count: 1, mocked: !!e.mocked, label: e.label })
+    } else lines.set(id, { id, from, to, count: 1, mocked: !!e.mocked, label: e.label, links: [{ from: e.from, to: e.to }] })
   }
   // Nodes with no links at all go together in one box, out of the flow's way.
   const linked = new Set([...lines.values()].flatMap((l) => [l.from, l.to]))
@@ -150,11 +152,12 @@ export async function place(p: Plan, roles: Map<string, NodeRole>, dir: Directio
       'elk.direction': dir,
       'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
       'elk.edgeRouting': 'ORTHOGONAL',
-      'elk.layered.spacing.nodeNodeBetweenLayers': '90',
+      'elk.layered.spacing.nodeNodeBetweenLayers': dir === 'RIGHT' ? '150' : '90',
       'elk.spacing.nodeNode': '26',
       'elk.spacing.edgeNode': '18',
       'elk.spacing.edgeEdge': '10',
-      'elk.layered.spacing.edgeNodeBetweenLayers': '18',
+      // Room before each node for the label of the line coming into it (left to right, labels are wide).
+      'elk.layered.spacing.edgeNodeBetweenLayers': dir === 'RIGHT' ? '96' : '34',
       'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
       'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
       'elk.separateConnectedComponents': 'false',

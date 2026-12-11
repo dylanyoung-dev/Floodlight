@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { basename, join, resolve } from 'path'
 import type { KindRule, LayerId, MapLayout, ProjectConfig, ProjectSummary, SectionConfig, Snapshot } from '../shared/types'
 import { KINDS, LAYERS, emptyLayout } from '../shared/types'
+import { summaryOf, type NodeSchema, type SchemaSummary } from '../shared/schema'
 
 // Each project lives in %APPDATA%\floodlight\projects\<id>\:
 //   config.json          the project configuration (ProjectConfig), editable as JSON
@@ -11,6 +12,7 @@ import { KINDS, LAYERS, emptyLayout } from '../shared/types'
 //   files.cache.gz       the files the latest read used, by git blob id, so the next read is incremental
 //   snapshot.prev.json   the read before it, for drift
 //   layout.json          the map as the person arranged it (MapLayout); changing it never starts a read
+//   schemas/<node>.json  a node's schema (NodeSchema), set by Claude over MCP
 // Nothing is written into the project's repos.
 
 const root = (): string => join(app.getPath('userData'), 'projects')
@@ -28,6 +30,22 @@ function readJson<T>(file: string): T | null {
 function writeJson(file: string, value: unknown): void {
   mkdirSync(join(file, '..'), { recursive: true })
   writeFileSync(file, JSON.stringify(value, null, 2) + '\n')
+}
+
+// A node's schema (shared/schema.ts), set by Claude over MCP: schemas/<node>.json.
+const schemaDir = (id: string): string => join(dir(id), 'schemas')
+const schemaFile = (id: string, node: string): string => join(schemaDir(id), `${node.replace(/[^\w.-]/g, '_')}.json`)
+export const getSchema = (id: string, node: string): NodeSchema | null => readJson<NodeSchema>(schemaFile(id, node))
+export function saveSchema(id: string, node: string, schema: NodeSchema | null): void {
+  if (schema) writeJson(schemaFile(id, node), schema)
+  else rmSync(schemaFile(id, node), { force: true })
+}
+export function listSchemas(id: string, nodes: string[]): SchemaSummary[] {
+  if (!existsSync(schemaDir(id))) return []
+  return nodes.flatMap((n) => {
+    const s = getSchema(id, n)
+    return s ? [summaryOf(n, s)] : []
+  })
 }
 
 export const newProjectId = (): string => `p-${randomBytes(4).toString('hex')}`

@@ -3,8 +3,10 @@ import GearMenu, { EditField } from './GearMenu'
 import TechIcons from '../flow/TechIcons'
 import Links from './Links'
 import type { ComponentProps } from 'react'
-import type { Counts, Kind, NodeRole, SectionConfig, Surface } from '../../../shared/types'
-import { NODE_ROLES } from '../../../shared/types'
+import type { Counts, Kind, NodeCategory, NodeRole, SectionConfig, Surface, Tech } from '../../../shared/types'
+import { NODE_CATEGORIES, NODE_ROLES, categoryOf } from '../../../shared/types'
+import TechPicker from './TechPicker'
+import { SCHEMA_KINDS, type SchemaSummary } from '../../../shared/schema'
 import { KIND_LABEL, total } from '../../../shared/types'
 import { fmt, plural, signed } from '../util'
 import { partsNoun, roleOf } from '../flow/layout'
@@ -22,6 +24,10 @@ interface Props {
   startRename?: boolean // just added on the map: the name is ready to type
   onRenameStarted?: () => void
   onRole?: (role: NodeRole | undefined) => void // set by hand: where it sits in the flow view
+  onCategory?: (category: NodeCategory) => void // part of the product, an integration, or code and tooling
+  onTech?: (tech: Tech | undefined) => void // its type and stack
+  schema?: SchemaSummary // its schema, when Claude has given it one
+  onOpenSchema?: () => void
   links?: Omit<ComponentProps<typeof Links>, 'id' | 'picking' | 'onPicked' | 'onSelect'> // its lines to other nodes, when it's on the map
 }
 
@@ -131,7 +137,7 @@ function Coverage({ c, usedBy }: { c: NonNullable<Surface['coverage']>; usedBy: 
 const TILES: Kind[] = ['unit', 'smoke', 'regression']
 
 // The right-hand pane, as FlowMap.dc.html draws it: what's selected, its tests by kind and what's inside it.
-export default function DetailPanel({ surface: s, drift, inside, others, onOpen, onSelect, section, onRename, onRemove, startRename, onRenameStarted, links, onRole }: Props): JSX.Element {
+export default function DetailPanel({ surface: s, drift, inside, others, onOpen, onSelect, section, onRename, onRemove, startRename, onRenameStarted, links, onRole, onCategory, onTech, schema, onOpenSchema }: Props): JSX.Element {
   const [renaming, setRenaming] = useState(false)
   const [picking, setPicking] = useState(false)
   useEffect(() => setRenaming(false), [s.id])
@@ -165,30 +171,66 @@ export default function DetailPanel({ surface: s, drift, inside, others, onOpen,
         </div>
         {renaming && onRename ? <EditField className="title-input" value={s.name} placeholder="Name" onDone={(v) => (setRenaming(false), v && v !== s.name && onRename(v))} /> : <h2>{s.name}</h2>}
         {s.tech && (
-          <div className="tech-chips" title="Detected from its package.json, config files and modules. Set “tech” on the section in Project configuration to change it.">
+          <div className="tech-chips" title="Detected from its package.json, config files and modules, or set by hand under Type & stack.">
             <TechIcons tech={s.tech} size={14} labels />
           </div>
         )}
         {sub && <span className="detail-sub">{sub}</span>}
-        {section && onRole && (
-          <div className="role-pick" role="radiogroup" aria-label="Role in the flow">
-            <span className="role-label">Role</span>
-            {NODE_ROLES.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                role="radio"
-                aria-checked={section.role === r.id}
-                className={section.role === r.id ? 'on' : ''}
-                title={`${r.hint}. Click again to clear.`}
-                onClick={() => onRole(section.role === r.id ? undefined : r.id)}
-              >
-                {r.label}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
+
+      {/* What it is: set by hand, and what the flow map is laid out by. */}
+      {section && (onTech || onRole || onCategory) && (
+        <div className="props">
+          {onTech && (
+            <div className="prop-row stacked">
+              <span className="prop-label">Type &amp; stack</span>
+              <TechPicker value={section.tech ?? s.tech} onChange={onTech} />
+            </div>
+          )}
+          {onCategory && (
+            <div className="prop-row">
+              <span className="prop-label">Classification</span>
+              <div className="seg-pick" role="radiogroup" aria-label="Classification">
+                {NODE_CATEGORIES.map((c) => (
+                  <button key={c.id} type="button" role="radio" aria-checked={categoryOf(section) === c.id} className={categoryOf(section) === c.id ? 'on' : ''} title={c.hint} onClick={() => onCategory(c.id)}>
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {onRole && (
+            <div className="prop-row">
+              <span className="prop-label">Role</span>
+              <div className="seg-pick" role="radiogroup" aria-label="Role in the flow">
+                {NODE_ROLES.map((r) => (
+                  <button key={r.id} type="button" role="radio" aria-checked={section.role === r.id} className={section.role === r.id ? 'on' : ''} title={`${r.hint}. Click again to clear.`} onClick={() => onRole(section.role === r.id ? undefined : r.id)}>
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Its schema: its own level, drawn from what Claude read (set_node_schema). */}
+      {schema && onOpenSchema ? (
+        <button type="button" className="schema-open" onClick={onOpenSchema}>
+          <span>
+            <b>Open the schema</b>
+            <span className="muted small">
+              {SCHEMA_KINDS.find((k) => k.id === schema.kind)?.label} · {schema.count} {schema.count === 1 ? SCHEMA_KINDS.find((k) => k.id === schema.kind)?.noun[0] : SCHEMA_KINDS.find((k) => k.id === schema.kind)?.noun[1]}
+              {schema.source ? ` · from ${schema.source}` : ''}
+            </span>
+          </span>
+          <span aria-hidden="true">⤢</span>
+        </button>
+      ) : (
+        (s.tech?.type === 'Database' || section?.tech?.type === 'Database') && (
+          <p className="muted small schema-hint">No schema yet. Ask Claude to read this database's schema (from migrations, models or infrastructure code) and set it with set_node_schema; it opens here as an ERD.</p>
+        )
+      )}
 
       {/* What you can do with it: open its own map, run its specs. */}
       <div className="detail-actions">

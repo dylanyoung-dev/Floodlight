@@ -1,5 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
-import { existsSync } from 'fs'
+import { readPipelines } from './pipelines'
+import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { createHash } from 'crypto'
 import { basename, join } from 'path'
 import type { Drift, GitInfo, MapLayout, ProjectConfig, RepoRef, Settings, Snapshot, UpdateState, WatchState } from '../shared/types'
 import { emptyLayout } from '../shared/types'
@@ -76,8 +78,46 @@ function createWindow(): void {
     void shell.openExternal(url)
     return { action: 'deny' }
   })
-  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  // Running from source, the dev server can still be starting (or not yet reachable) when the window
+  // opens: try again for a while rather than leave a blank window.
+  const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
+  if (devUrl) {
+    let tries = 0
+    win.webContents.on('did-fail-load', (_e, code, desc, url, mainFrame) => {
+      if (!mainFrame || code === -3 || !url.startsWith(devUrl) || tries++ >= 40) return // -3: a load replaced by another
+      log.warn(`window: dev server not answering (${desc}), trying again`)
+      setTimeout(() => win && !win.isDestroyed() && void win.loadURL(devUrl), 500)
+    })
+  }
+  if (devUrl) void win.loadURL(devUrl)
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
+  devTaskbar(win)
+}
+
+// Running from source (npm run dev), the window belongs to Electron's own electron.exe: the taskbar
+// shows Electron's icon, and a pin relaunches bare Electron. Give the window its own app ID, Floodlight's
+// icon, and a relaunch command that starts the dev app (scripts/dev-launch.cmd, in a minimised console).
+const DEV_APP_ID = 'dev.dylanyoung.floodlight.dev'
+function devTaskbar(w: BrowserWindow): void {
+  if (app.isPackaged || process.platform !== 'win32') return
+  const root = app.getAppPath()
+  // Windows caches taskbar icons by file path, so the icon goes by a name that changes with its contents.
+  let icon = join(root, 'build', 'icon.ico')
+  try {
+    const bytes = readFileSync(icon)
+    const named = join(app.getPath('userData'), `dev-icon-${createHash('sha1').update(bytes).digest('hex').slice(0, 10)}.ico`)
+    if (!existsSync(named)) writeFileSync(named, bytes)
+    icon = named
+  } catch {
+    // the build folder's copy, then
+  }
+  w.setAppDetails({
+    appId: DEV_APP_ID,
+    appIconPath: icon,
+    appIconIndex: 0,
+    relaunchCommand: `"${process.env.ComSpec ?? 'C:\\Windows\\System32\\cmd.exe'}" /c start "Floodlight (dev)" /min "${join(root, 'scripts', 'dev-launch.cmd')}"`,
+    relaunchDisplayName: 'Floodlight (dev)'
+  })
 }
 
 // ---- projects ----
@@ -267,6 +307,18 @@ ipcMain.handle('project:openFile', () => {
   if (p) void shell.openPath(projects.configPath(p.id))
 })
 ipcMain.handle('snapshot:get', () => currentSnapshot())
+ipcMain.handle('schema:list', () => {
+  const p = active()
+  return p ? projects.listSchemas(p.id, p.sections.map((s) => s.id)) : []
+})
+ipcMain.handle('schema:get', (_e, node: string) => {
+  const p = active()
+  return p ? projects.getSchema(p.id, node) : null
+})
+ipcMain.handle('pipelines:get', () => {
+  const p = active()
+  return p ? readPipelines(p) : []
+})
 ipcMain.handle('watch:check', () => check())
 ipcMain.handle('watch:state', () => watch)
 ipcMain.handle('update:state', () => updateState())
@@ -303,6 +355,16 @@ function applyMcp(): void {
         if (!p) return
         projects.saveLayout(p.id, l)
         send('layout', l)
+      },
+      getSchema: (node) => {
+        const p = active()
+        return p ? projects.getSchema(p.id, node) : null
+      },
+      saveSchema: (node, schema) => {
+        const p = active()
+        if (!p) return
+        projects.saveSchema(p.id, node, schema)
+        send('schema', node)
       }
     },
     join(app.getPath('userData'), 'mcp.json')
@@ -334,6 +396,8 @@ ipcMain.handle('mcp:openDesktopConfig', () => {
   const file = claudeLinks(mcpEntry()).desktopConfig
   if (file) void shell.openPath(existsSync(file) ? file : join(file, '..'))
 })
+
+if (!app.isPackaged && process.platform === 'win32') app.setAppUserModelId(DEV_APP_ID)
 
 app.whenReady().then(() => {
   log.info(`Floodlight ${app.getVersion()} starting`)

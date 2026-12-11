@@ -26,6 +26,15 @@ export default function TechPicker({ value, guess, onChange }: { value?: Tech; g
   const toggle = (s: string): void => set({ ...value, stack: stack.includes(s) ? stack.filter((x) => x !== s) : [...stack, s] })
   const same = (a?: Tech, b?: Tech): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
   const offer = guess && !same(guess, value) ? guess : undefined
+  // Services the catalog doesn't list (Vercel, EventBridge, Contentful…): kept, shown and typed in by name.
+  const listed = new Set(TECH_SERVICES.flatMap((g) => g.items))
+  const other = stack.filter((x) => !listed.has(x))
+  const [typed, setTyped] = useState('')
+  const addTyped = (): void => {
+    const name = typed.trim()
+    if (name && !stack.includes(name)) set({ ...value, stack: [...stack, name] })
+    setTyped('')
+  }
 
   return (
     <div className="tech-picker" ref={box}>
@@ -67,6 +76,29 @@ export default function TechPicker({ value, guess, onChange }: { value?: Tech; g
               </div>
             </div>
           ))}
+          <div className="tech-row">
+            <span className="tech-row-label">Other</span>
+            <div className="tech-options">
+              {other.map((x) => (
+                <button key={x} type="button" className="tech-option on" onClick={() => toggle(x)} aria-pressed title="Click to remove">
+                  <TechIcons tech={{ stack: [x] }} size={13} />
+                  {x} ×
+                </button>
+              ))}
+              <input
+                className="input tech-other"
+                placeholder="Add a service…"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation()
+                  if (e.key === 'Enter') addTyped()
+                }}
+                onBlur={addTyped}
+                aria-label="Add a service by name"
+              />
+            </div>
+          </div>
           <div className="tech-pop-foot">
             <button type="button" className="link-btn" onClick={() => onChange(undefined)} disabled={!value}>
               Clear

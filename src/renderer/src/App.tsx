@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Drift, ProjectConfig, ProjectSummary, Settings, Snapshot, WatchState } from '../../shared/types'
+import type { Edge, Pipeline, Drift, ProjectConfig, ProjectSummary, Settings, Snapshot, WatchState } from '../../shared/types'
 import Sidebar, { type View } from './components/Sidebar'
+import type { GroupBy } from './flow/layout'
 import TopBar from './components/TopBar'
 import { GapsView } from './components/ListViews'
 import TestsTable from './components/TestsTable'
@@ -9,6 +10,10 @@ import FlowMap from './flow/FlowMap'
 import { patchSnapshot } from './flow/patch'
 import { partsNoun, snapshotSurface } from './flow/layout'
 import DetailPanel from './components/DetailPanel'
+import PipelinePanel from './components/PipelinePanel'
+import LinkPanel from './components/LinkPanel'
+import SchemaView from './components/SchemaView'
+import type { SchemaSummary } from '../../shared/schema'
 import { BUILTIN_GROUPS, builtinGroupOf } from '../../shared/map'
 import SettingsView from './components/SettingsView'
 import ProjectConfigView from './components/ProjectConfigView'
@@ -17,6 +22,12 @@ import UpdateBanner from './components/UpdateBanner'
 
 export default function App(): JSX.Element {
   const [view, setView] = useState<View>('map')
+  // Which map: Flow (the main one), CI/CD, or the layer maps. Picked under Map in the sidebar.
+  const [mapView, setMapView] = useState<GroupBy>(() => {
+    const v = localStorage.getItem('floodlight.view')
+    return v === 'layer' || v === 'reach' || v === 'cicd' ? v : 'flow'
+  })
+  useEffect(() => localStorage.setItem('floodlight.view', mapView), [mapView])
   const [loaded, setLoaded] = useState(false)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [projects, setProjects] = useState<ProjectSummary[]>([])
@@ -105,6 +116,29 @@ export default function App(): JSX.Element {
   }, [])
 
   const surface = useMemo(() => (snapshot && snapshotSurface(snapshot, selected)) || null, [snapshot, selected])
+  // The repo's CI/CD workflows (for the CI/CD view), read again whenever the snapshot changes.
+  const [pipelines, setPipelines] = useState<Pipeline[]>([])
+  useEffect(() => {
+    let live = true
+    window.floodlight.getPipelines().then((p) => live && setPipelines(p), () => live && setPipelines([]))
+    return () => {
+      live = false
+    }
+  }, [snapshot, project?.id])
+  const pipeline = selected?.startsWith('wf:') ? pipelines.find((p) => p.id === selected) : undefined
+  // Links picked by clicking a line in the flow view (or "Details" in a node's Links): their pane opens
+  // instead of a node's.
+  const [pickedLinks, setPickedLinks] = useState<{ from: string; to: string }[] | null>(null)
+  const select = useCallback((id: string | null) => (setPickedLinks(null), setSelected(id)), [])
+  const pickLinks = useCallback((l: { from: string; to: string }[]) => (setSelected(null), setPickedLinks(l)), [])
+  // Describe a link. One found from the tests becomes one of yours (with its label and mocked flag).
+  const editLink = (from: string, to: string, patch: Partial<Edge>): void =>
+    changeConfig((c) => {
+      const had = c.edges.find((e) => e.from === from && e.to === to)
+      if (had) return { ...c, edges: c.edges.map((e) => (e === had ? clean({ ...e, ...patch }) : e)) }
+      const auto = snapshot?.edges.find((e) => e.from === from && e.to === to)
+      return { ...c, edges: [...c.edges, clean({ from, to, ...(auto?.label ? { label: auto.label } : {}), ...(auto?.mocked ? { mocked: true } : {}), ...patch })] }
+    })
   // Sections with their own map, for the note under the detail pane.
   // Every node on the map, for linking one to another from the right pane.
   const linkNodes = useMemo(
@@ -126,10 +160,31 @@ export default function App(): JSX.Element {
     setFocus(null)
     setView('map')
   }, [])
-  const openMap = useCallback((id: string | null) => {
-    setFocus(id)
-    if (id) setSelected(id)
-  }, [])
+  // Which nodes have a schema (set by Claude over MCP), and the one whose schema is open: its own level,
+  // in place of the map.
+  const [schemas, setSchemas] = useState<SchemaSummary[]>([])
+  const [schemaOpen, setSchemaOpen] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    const load = (): void => void window.floodlight.getSchemas().then((s) => live && setSchemas(s))
+    load()
+    const off = window.floodlight.onSchema(load)
+    return () => {
+      live = false
+      off()
+    }
+  }, [project?.id, snapshot])
+  const schemaNodes = useMemo(() => new Set(schemas.map((s) => s.node)), [schemas])
+
+  // Opening a node: its own map, or (a database with no map inside) its schema.
+  const openMap = useCallback(
+    (id: string | null) => {
+      if (id && schemaNodes.has(id) && !snapshot?.children?.[id]?.length) return setSchemaOpen(id)
+      setFocus(id)
+      if (id) setSelected(id)
+    },
+    [schemaNodes, snapshot]
+  )
 
   let body: JSX.Element
   if (!loaded) body = <main className="main" />
@@ -187,7 +242,24 @@ export default function App(): JSX.Element {
           <GapsView snapshot={snapshot} onPick={pick} />
         ) : (
           <div className="workspace">
-            <FlowMap snapshot={snapshot} project={project} drift={drift} kind="all" selected={selected} onSelect={setSelected} focus={focus} onFocus={openMap} onConfig={changeConfig} onAdded={setAdded} />
+            {schemaOpen ? (
+              <SchemaView node={schemaOpen} name={snapshot.surfaces.find((x) => x.id === schemaOpen)?.name ?? schemaOpen} onClose={() => setSchemaOpen(null)} />
+            ) : (
+            <>
+            <FlowMap snapshot={snapshot} project={project} drift={drift} kind="all" selected={selected} onSelect={select} focus={focus} onFocus={openMap} onConfig={changeConfig} onAdded={setAdded} pipelines={pipelines} groupBy={mapView} pickedLinks={pickedLinks} onPickLinks={pickLinks} schemaNodes={schemaNodes} />
+            {pickedLinks && project && (
+              <LinkPanel
+                links={pickedLinks.flatMap((l) => snapshot.edges.filter((e) => e.from === l.from && e.to === l.to))}
+                names={new Map(snapshot.surfaces.map((x) => [x.id, x.name]))}
+                drawn={drawnLines}
+                onSelectNode={select}
+                onChange={editLink}
+                onUnlink={(from, to) => (changeConfig((c) => ({ ...c, edges: c.edges.filter((e) => !(e.from === from && e.to === to)) })), setPickedLinks(null))}
+              />
+            )}
+            {pipeline && project && (
+              <PipelinePanel pipeline={pipeline} repo={project.repos.find((r) => r.id === pipeline.repo)} names={new Map(snapshot.surfaces.map((x) => [x.id, x.name]))} onPick={setSelected} />
+            )}
             {surface && (
               <DetailPanel
                 surface={surface}
@@ -199,7 +271,11 @@ export default function App(): JSX.Element {
                 section={project.sections.find((c) => c.id === surface.id)}
                 startRename={added === surface.id}
                 onRenameStarted={() => setAdded(null)}
+                schema={schemas.find((x) => x.node === surface.id)}
+                onOpenSchema={() => setSchemaOpen(surface.id)}
                 onRole={(role) => changeConfig((c) => ({ ...c, sections: c.sections.map((x) => (x.id === surface.id ? { ...x, role } : x)) }))}
+                onCategory={(category) => changeConfig((c) => ({ ...c, sections: c.sections.map((x) => (x.id === surface.id ? { ...x, category } : x)) }))}
+                onTech={(tech) => changeConfig((c) => ({ ...c, sections: c.sections.map((x) => (x.id === surface.id ? { ...x, tech } : x)) }))}
                 links={
                   project.sections.some((c) => c.id === surface.id) && !focus
                     ? {
@@ -208,6 +284,7 @@ export default function App(): JSX.Element {
                         nodes: linkNodes,
                         onLink: (from, to) => changeConfig((c) => (c.edges.some((e) => e.from === from && e.to === to) ? c : { ...c, edges: [...c.edges, { from, to }] })),
                         onUnlink: (from, to) => changeConfig((c) => ({ ...c, edges: c.edges.filter((e) => !(e.from === from && e.to === to)) })),
+                        onDetails: (from, to) => pickLinks([{ from, to }]),
                         onMocked: (from, to, mocked) => changeConfig((c) => ({ ...c, edges: c.edges.map((e) => (e.from === from && e.to === to ? { ...e, mocked: mocked || undefined } : e)) }))
                       }
                     : undefined
@@ -224,6 +301,8 @@ export default function App(): JSX.Element {
                 }}
               />
             )}
+            </>
+            )}
           </div>
         )}
       </main>
@@ -231,9 +310,14 @@ export default function App(): JSX.Element {
 
   return (
     <div className="app">
-      <Sidebar view={view} onView={setView} projects={projects} activeId={project?.id ?? null} onSwitch={switchProject} />
+      <Sidebar view={view} onView={setView} projects={projects} activeId={project?.id ?? null} onSwitch={switchProject} mapView={mapView} onMapView={setMapView} />
       {body}
       <UpdateBanner />
     </div>
   )
+}
+
+// A link without its empty fields (a cleared field is left out of the configuration).
+function clean(e: Edge): Edge {
+  return Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined && v !== '' && !(Array.isArray(v) && !v.length))) as unknown as Edge
 }

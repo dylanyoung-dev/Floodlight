@@ -95,7 +95,7 @@ export class McpServer {
           capabilities: { tools: { listChanged: true } },
           serverInfo: { name: 'floodlight', version: this.ops.version },
           instructions:
-            "Floodlight's architectural map of the active project: groups, and the nodes (sections of the platform) in them, each with a type and a stack, test counts and coverage. Start with get_map; get_node_types lists the types and services. create_node, update_node, remove_node, create_group, update_group and delete_group change the map, and link_nodes and unlink_nodes draw or remove the lines between nodes; the Floodlight window shows changes at once. Moving a node into one of Floodlight's groups changes its layer; groups you add only change the map."
+            "Floodlight's architectural map of the active project: groups, and the nodes (sections of the platform) in them, each with a type and a stack, test counts and coverage. Start with get_map; get_node_types lists the types and services. create_node, update_node, remove_node, create_group, update_group and delete_group change the map, link_nodes and unlink_nodes draw or remove the lines between nodes (and describe them), and set_node_schema gives a database its schema (read it from migrations, models or infrastructure code and convert it), drawn as its own level; the Floodlight window shows changes at once. Moving a node into one of Floodlight's groups changes its layer; groups you add only change the map."
         })
       case 'ping':
         return reply({})

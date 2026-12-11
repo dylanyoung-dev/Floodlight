@@ -111,7 +111,7 @@ Edit the map directly; it saves as you go.
 - **Draw a line** by dragging from a section's dot to another section. Click a line for its toolbar:
   label, real or mocked, and Delete. Floodlight's own lines (drawn from the tests) can only be hidden;
   **Show N hidden lines** in the toolbar brings them back.
-- **Links on hover** (the default, under **Show** in the toolbar) keep a busy map readable: every line is
+- **Links on hover** (the default; **Settings → Layer maps** has this and curved or straight lines) keep a busy map readable: every line is
   thin and grey with no label. Hover or select a node and its own lines light up in colour with their
   labels, and the cards it isn't linked to fade; select a group to light up the lines in and out of its
   nodes. **Links between groups** instead draws one line per pair of groups, labelled with how many links
@@ -134,21 +134,81 @@ be rearranged but takes no new lines or sections.
 
 ### The flow view
 
+The map's views are under **Map** in the sidebar: **Flow**, **CI/CD**, **Audiences** and **Layers**.
 The map opens in **Flow**: laid out from its links, like a cloud architecture diagram, with compact
-nodes (icon and name) and lines routed around them by ELK's layered layout. **View** switches to the
-layer maps (**Who reaches it**, **Layers**), which you arrange by hand.
+nodes (icon and name) and lines routed around them by ELK's layered layout. The layer maps (**Audiences**,
+**Layers**) are arranged by hand.
 
-- **Flow:** left to right or top to bottom.
+- **Direction:** the icon at the start of the toolbar switches between left to right and top to bottom.
 - **Collapse:** **Providers** (AWS, Cloudflare, Vercel, from each node's stack) gives a provider map;
   **Types** (Functions, Database…) follows the flow by kind. A collapsed node carries its nodes' links,
-  counted; click it to open it into a box of its nodes, and click the box's name to close it again.
-- **Code & tooling:** shared libraries, test suites and scripts are hidden by default here, since they're
-  part of the code rather than the running system and link to everything.
-- **Role** (in a node's pane, or `role` over MCP): Entry point, Service or End, set by hand. Entry points
-  are laid out first and ends last; without roles, the order comes from the links alone.
+  counted. Its open button (⤢) opens it into a box of its nodes, and the box's close button folds it
+  back; clicking the group itself just selects it and lights up its links.
+- **Integrations** and **Code & tooling** are hidden by default here (a switch each brings them back): the
+  flow shows the product. Every view of tests and coverage still includes them.
 - Hover or select a node to light up its links; double-click one with an inside to open its own map.
 
+A node's pane has its **properties**, set by hand (or over MCP: `type`, `stack`, `category`, `role`):
+
+- **Type & stack:** what it is and what it's built on. Services the catalog doesn't list (Vercel,
+  EventBridge, Contentful…) can be typed in under **Other**.
+- **Classification:** **Product** (built into the platform, the default), **Integration** (a third-party
+  service the product connects to for its customers, such as a CMS) or **Code & tooling** (shared
+  libraries, test suites, scripts; the default for the shared and tooling layers).
+- **Role:** Entry point, Service or End. Entry points are laid out first and ends last; without roles, the
+  order comes from the links alone.
+
 Groups you've added and positions you've dragged belong to the layer maps; Flow is laid out each time.
+
+### Links and their details
+
+Click a line on the Flow map (or **›** beside a link in a node's **Links**) to open the link's pane. A
+line between two collapsed groups stands for several links: the pane lists them, and picking one opens it.
+
+- **How:** API, webhook, event, queue, stream, database, storage, scheduled job or SDK / library.
+- **When:** real time, async or batch. Left unset, it follows from How (an API is real time, a queue
+  async, a scheduled job batch). The line's label carries it: ⚡ real time, ⇢ async, ⏱ batch.
+- **Routes** (an API or a webhook): written like an OpenAPI spec, as YAML: a `paths:` map of path →
+  method → `summary`, `parameters`, `requestBody`, `responses`. Checked as you type and listed underneath.
+  Other kinds list what they use instead (events, queues, tables), one per line.
+- **Schedule** (batch) and **notes**. A line Floodlight found from tests becomes a link of yours once you
+  describe it.
+- Claude can fill these in from the code: `link_nodes` takes `kind`, `timing`, `spec`, `endpoints`,
+  `schedule` and `notes`, and `get_map` returns them (with each spec's routes listed).
+
+### The CI/CD view
+
+**Map → CI/CD** reads the repo's GitHub Actions workflows (`.github/workflows/*.yml`) and lays them out
+in the first column, with a line to each node they touch: solid when the workflow deploys (Terraform,
+Cloudflare, Vercel, npm, AWS), dashed when it only runs checks or builds a preview.
+
+- What a workflow touches comes from its `paths:` filters and the folders its jobs work in, matched to the
+  nodes' folders. A workflow that runs on every change (no paths filter) sits apart and lights up
+  everything; nodes no workflow touches are left out.
+- Select a workflow for its triggers, its jobs in order (and the workflows they call), where it ships to,
+  the nodes it touches and the paths it watches, with links to the file and its runs on GitHub. Select a
+  node to light up the workflows that touch it.
+- Code & tooling is shown here by default, since packages are much of what gets published.
+
+### Database schemas
+
+A database node can have its schema as a level of its own: an ERD for a relational database, a card per
+collection (keys, secondary indexes, TTL) for a document or key-value one. Select the node and press
+**Open the schema**.
+
+- Floodlight doesn't read schemas itself, and isn't tied to a vendor or a format. It defines two general
+  shapes (`src/shared/schema.ts`): *relational* (tables, columns, primary and foreign keys, indexes) and
+  *document* (collections with partition and sort keys, attributes, indexes). Claude reads the schema from
+  wherever it is (SQL migrations, Prisma or Drizzle models, Terraform, CloudFormation, a live database)
+  and hands it over with `set_node_schema`. Ask it to, e.g. "read the Postgres schema from the migrations
+  and set it on the Postgres node".
+- Tables can sit in a tree of groups (`Billing`, `Content/Pages`), so a big schema opens on its groups:
+  a box per group with the keys between them. Open a group with its ⤢ button or a double-click; the bar
+  shows where you are. Claude groups tables by what they're for with `group_schema`.
+- Hover or select a table to light up its keys. Its pane lists its columns, what references it and its
+  indexes; a referenced table is a click away, even in another group. Search finds any table or column
+  and goes to it. Hubs (tables most others point at, like users) sit in a row on top, and their lines
+  show when a table is lit.
 
 ### Claude (MCP)
 
@@ -163,7 +223,9 @@ Claude Desktop's config. Floodlight must be open for the tools to answer.
 | `get_node` | One node in full: folders, imports, tests by kind, files without a test, lines in and out |
 | `create_node`, `update_node`, `remove_node` | Add, rename, move, retype or take off a node |
 | `create_group`, `update_group`, `delete_group` | Groups of your own |
-| `link_nodes`, `unlink_nodes` | Link one node to another (the map draws the line), with an optional label or mocked flag; or remove a link |
+| `link_nodes`, `unlink_nodes` | Link one node to another (the map draws the line) and describe the link: label, mocked, kind, timing, an OpenAPI-style `spec` of its routes, endpoints, schedule, notes; or remove a link |
+| `set_node_schema`, `get_node_schema`, `clear_node_schema` | Give a node its schema, in the relational or document shape (in parts, with mode `merge`, for a big one); read it back; remove it |
+| `group_schema` | Put a schema's tables in groups, by path, without sending it again |
 
 Claude starts `resources/mcp-bridge.cjs` with Floodlight's own exe (`ELECTRON_RUN_AS_NODE=1`), and the
 bridge passes each message to an endpoint inside the running app (`src/main/mcpServer.ts`). The endpoint
@@ -182,6 +244,7 @@ Nothing is written into the repo. Everything lives in `%APPDATA%\floodlight`:
 | `projects\<id>\snapshot.json`, `snapshot.prev.json` | The latest read and the one before it, for drift |
 | `projects\<id>\layout.json` | The map as you arranged it: positions, sizes, groups you added, hidden lines. Changing it never starts a read. |
 | `projects\<id>\files.cache.gz` | The files the latest read used, by git blob id |
+| `projects\<id>\schemas\<node>.json` | A node's schema, as Claude gave it |
 | `mcp.json`, `mcp-tools.json` | For the MCP bridge: the running app's port and token (removed on quit), and the tool list |
 
 ## Layout

@@ -1,3 +1,4 @@
+import type { NodeSchema, SchemaSummary } from './schema'
 // Types shared by the main process, the preload bridge and the renderer.
 
 // The kinds of test Floodlight counts. "tooling" is tests of the factory itself (CI scripts, hooks).
@@ -88,10 +89,40 @@ export const LAYERS: Layer[] = [
   { id: 'tooling', label: 'Factory tooling', compact: true }
 ]
 
+// What a link is, set by hand (or by Claude over MCP): how one node reaches the other, and when.
+export type LinkKind = 'api' | 'webhook' | 'event' | 'queue' | 'stream' | 'database' | 'storage' | 'job' | 'sdk'
+export type LinkTiming = 'realtime' | 'async' | 'batch'
+// (An API or a webhook describes its routes as an OpenAPI-style spec instead of a list.)
+export const LINK_KINDS: { id: LinkKind; label: string; timing: LinkTiming; endpoints?: string; example?: string; spec?: boolean }[] = [
+  { id: 'api', label: 'API', timing: 'realtime', endpoints: 'Routes', spec: true },
+  { id: 'webhook', label: 'Webhook', timing: 'realtime', endpoints: 'Endpoints', spec: true },
+  { id: 'event', label: 'Event', timing: 'async', endpoints: 'Events', example: 'profile.updated' },
+  { id: 'queue', label: 'Queue', timing: 'async', endpoints: 'Queues or messages', example: 'traits-queue' },
+  { id: 'stream', label: 'Stream', timing: 'async', endpoints: 'Streams', example: 'events-firehose' },
+  { id: 'database', label: 'Database', timing: 'realtime', endpoints: 'Tables', example: 'profiles' },
+  { id: 'storage', label: 'Storage', timing: 'async', endpoints: 'Buckets or paths', example: 's3://lake/raw/' },
+  { id: 'job', label: 'Scheduled job', timing: 'batch', endpoints: 'Jobs', example: 'nightly-rollup' },
+  { id: 'sdk', label: 'SDK / library', timing: 'realtime', endpoints: 'Calls', example: 'track()' }
+]
+export const LINK_TIMINGS: { id: LinkTiming; label: string; hint: string }[] = [
+  { id: 'realtime', label: 'Real time', hint: 'request and response: the caller waits' },
+  { id: 'async', label: 'Async', hint: 'soon after, through an event, a queue or a stream' },
+  { id: 'batch', label: 'Batch', hint: 'on a schedule, in bulk: jobs, sweeps, nightly runs' }
+]
+// Its timing: set by hand, or what its kind implies.
+export const timingOf = (e: Pick<Edge, 'kind' | 'timing'>): { timing?: LinkTiming; implied: boolean } =>
+  e.timing ? { timing: e.timing, implied: false } : { timing: LINK_KINDS.find((k) => k.id === e.kind)?.timing, implied: true }
+
 export interface Edge {
   from: string
   to: string
   label?: string
+  kind?: LinkKind // how: an API call, an event, a queue, a scheduled job…
+  timing?: LinkTiming // when: real time, async or batch (else what its kind implies)
+  spec?: string // an API's or a webhook's routes, as OpenAPI-style YAML (paths:, see shared/openapi.ts)
+  endpoints?: string[] // what else it uses: events, queues, tables, buckets…
+  schedule?: string // for batch: "every 5 minutes", "cron(0 2 * * ? *)"
+  notes?: string
   mocked?: boolean // a dashed blue line: the hop is mocked in tests
   auto?: boolean // drawn by Floodlight from which tests use which datastore, not by the person
   real?: number // test files that use it for real
@@ -138,6 +169,40 @@ export const NODE_ROLES: { id: NodeRole; label: string; hint: string }[] = [
   { id: 'end', label: 'End', hint: 'where things end up: data stores, outside services' }
 ]
 
+// What a node is to the product, set by hand: part of it, an integration it offers its customers (a CMS
+// it connects to, say), or code and tooling. The flow map shows the product; the rest on request.
+export type NodeCategory = 'product' | 'integration' | 'code'
+export const NODE_CATEGORIES: { id: NodeCategory; label: string; hint: string }[] = [
+  { id: 'product', label: 'Product', hint: 'built into the platform and runs as part of it' },
+  { id: 'integration', label: 'Integration', hint: 'a third-party service the product connects to for its customers, e.g. a CMS' },
+  { id: 'code', label: 'Code & tooling', hint: 'shared libraries, test suites, scripts: part of the code, not the running system' }
+]
+// Set by hand, or code and tooling for the shared and tooling layers, else part of the product.
+export const categoryOf = (c: { category?: NodeCategory; layer: LayerId }): NodeCategory => c.category ?? (c.layer === 'shared' || c.layer === 'tooling' ? 'code' : 'product')
+
+// A CI/CD workflow (GitHub Actions), read from the repo: when it runs, its jobs, what it deploys, and
+// the nodes it touches (its paths filters and working directories, matched to the nodes' folders).
+export interface PipelineJob {
+  id: string
+  name: string
+  needs: string[]
+  deploys: string[] // where it ships to: Terraform, Cloudflare, Vercel, npm, AWS; or a preview (Vercel preview, Neon preview)
+  calls?: string // another workflow it runs (uses: ./.github/workflows/x.yml)
+}
+export interface Pipeline {
+  id: string // 'wf:' + repo + ':' + file
+  repo: string
+  file: string // .github/workflows/ci.yml
+  name: string
+  triggers: string[] // e.g. "Pull request → main, releases/**", "Manual", "Schedule"
+  paths: string[] // the paths filters it runs on (exclusions start with !)
+  jobs: PipelineJob[]
+  deploys: string[] // every job's, together
+  touches: string[] // node ids
+  everything: boolean // runs on any change (no paths filter, nothing narrower found)
+  kind: 'deploy' | 'checks' | 'manual' // deploys something; runs checks on PRs or pushes; manual or scheduled only
+}
+
 export interface SectionConfig {
   id: string
   name: string
@@ -145,6 +210,7 @@ export interface SectionConfig {
   enabled: boolean // false: found in the repo but not on the map until turned on
   source: 'detected' | 'user'
   note?: string // what detection found, e.g. "feature folder in Orchestrator"
+  category?: NodeCategory // set by hand: part of the product, an integration, or code and tooling
   role?: NodeRole // set by hand: where it sits in the flow view (entry points first, ends last)
   audience?: Audience // public sections: who reaches it
   blurb?: string // one line shown when it's selected
@@ -325,6 +391,10 @@ export interface FloodlightApi {
   checkForUpdates(): Promise<UpdateState>
   installUpdate(): Promise<void>
   openExternal(url: string): Promise<void>
+  getPipelines(): Promise<Pipeline[]>
+  getSchemas(): Promise<SchemaSummary[]> // which nodes have a schema
+  getSchema(node: string): Promise<NodeSchema | null>
+  onSchema(cb: (node: string) => void): () => void // a node's schema changed (Claude, over MCP)
 }
 
 export const total = (c: Counts): number => Object.values(c).reduce((a, b) => a + (b ?? 0), 0)

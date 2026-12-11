@@ -31,7 +31,7 @@ export type ZoneNodeT = Node<{ group: Group; w: number; h: number; min: { w: num
 export type ClusterNodeT = Node<{ group: Group; w: number; h: number; min: { w: number; h: number }; ctx: Ctx }, 'cluster'>
 // points: the line's route around the groups (route.ts), from the source group's bottom edge to the
 // target group's top edge. The short stubs inside the groups are drawn by the cards.
-export type FlowEdgeT = Edge<{ tone: Tone; straight: boolean; label?: { text: string; tone: Tone }[]; points: XY[]; picked?: boolean; actions?: LineActions; faded?: boolean; bundle?: boolean; quiet?: boolean; mid?: boolean }, 'flow'>
+export type FlowEdgeT = Edge<{ tone: Tone; straight: boolean; label?: { text: string; tone: Tone }[]; points: XY[]; picked?: boolean; actions?: LineActions; faded?: boolean; bundle?: boolean; quiet?: boolean; mid?: boolean; endLabel?: 'RIGHT' | 'DOWN' }, 'flow'>
 // What the toolbar of a selected line can do. Floodlight's own lines can only be hidden.
 export interface LineActions {
   auto: boolean
@@ -237,6 +237,31 @@ function LineBar({ at, a }: { at: XY; a: LineActions }): JSX.Element {
   )
 }
 
+// Flow view: where a label goes. The last straight stretch along the flow that's long enough to hold
+// it, nearest the target (lines out of one node share a trunk, so labels at their middles would pile up,
+// and the last stretch between two side-by-side nodes is often too short and would cover a node).
+// Null when no stretch fits; the pane's Links list still names the link.
+export function labelSpot(pts: XY[], dir: 'RIGHT' | 'DOWN', text: string): XY | null {
+  const need = dir === 'RIGHT' ? text.length * 6.2 + 34 : 34
+  for (let i = pts.length - 1; i > 0; i--) {
+    const a = pts[i - 1]
+    const b = pts[i]
+    const along = dir === 'RIGHT' ? Math.abs(a.y - b.y) < 0.5 && b.x - a.x : Math.abs(a.x - b.x) < 0.5 && b.y - a.y
+    if (typeof along === 'number' && along >= need) return b
+  }
+  return null
+}
+// Failing that, the middle of the longest stretch, if it's long enough to be worth it.
+export function labelMid(pts: XY[]): XY | null {
+  let best: XY | null = null
+  let len = 60
+  for (let i = 1; i < pts.length; i++) {
+    const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+    if (d > len) (len = d), (best = { x: (pts[i].x + pts[i - 1].x) / 2, y: (pts[i].y + pts[i - 1].y) / 2 })
+  }
+  return best
+}
+
 // A line: 2px, lime when real and dashed blue when mocked, with a small arrowhead and a pill label.
 export function FlowEdge({ id, data }: EdgeProps<FlowEdgeT>): JSX.Element {
   const pts = data?.points ?? []
@@ -244,6 +269,8 @@ export function FlowEdge({ id, data }: EdgeProps<FlowEdgeT>): JSX.Element {
   // The label sits on the last drop into the target group, or on the crossing just above it.
   const end = pts[pts.length - 1]
   const at = data?.mid ? midpoint(pts) : end ? { x: end.x, y: end.y - LANE } : { x: 0, y: 0 }
+  const spot = data?.endLabel && data.label ? labelSpot(pts, data.endLabel, data.label.map((p) => p.text).join(' · ')) : null
+  const fallback = data?.endLabel && data.label && !spot ? labelMid(pts) : null
   return (
     <>
       <BaseEdge id={id} path={pathOf(pts, data?.straight ? 0 : 14)} className={`flow-line ${tone}${data?.picked ? ' picked' : ''}${data?.faded ? ' faded' : ''}${data?.quiet ? ' quiet' : ''}${data?.bundle ? ' bundle' : ''}`} interactionWidth={16} />
@@ -252,9 +279,23 @@ export function FlowEdge({ id, data }: EdgeProps<FlowEdgeT>): JSX.Element {
           <LineBar at={midpoint(pts)} a={data.actions} />
         </EdgeLabelRenderer>
       )}
-      {data?.label && (
+      {data?.label && (!data.endLabel || spot || fallback) && (
         <EdgeLabelRenderer>
-          <div className={`edge-label${data.bundle ? ' bundle' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}>
+          <div
+            className={`edge-label${data.bundle ? ' bundle' : ''}${data.endLabel ? ' at-end' : ''}`}
+            style={{
+              // Flow view: just before the line enters its target, so each label has a place of its own
+              // (lines out of one node share a trunk, and labels at their middles would pile up).
+              transform:
+                data.endLabel === 'RIGHT' && spot
+                  ? `translate(-100%, -50%) translate(${spot.x - 10}px, ${spot.y}px)`
+                  : data.endLabel === 'DOWN' && spot
+                    ? `translate(-50%, -100%) translate(${spot.x}px, ${spot.y - 8}px)`
+                    : fallback
+                      ? `translate(-50%, -50%) translate(${fallback.x}px, ${fallback.y}px)`
+                      : `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)`
+            }}
+          >
             {data.label.map((p, i) => (
               <span key={i}>
                 {i > 0 && ' · '}

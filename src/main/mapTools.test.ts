@@ -1,9 +1,10 @@
+import type { NodeSchema } from '../shared/schema'
 import { describe, expect, it } from 'vitest'
 import type { MapLayout, ProjectConfig, Snapshot } from '../shared/types'
 import { emptyLayout } from '../shared/types'
-import { callMapTool, type MapOps } from './mapTools'
+import { linkOut, callMapTool, type MapOps } from './mapTools'
 
-function setup(): { ops: MapOps; state: { project: ProjectConfig; layout: MapLayout } } {
+function setup(): { ops: MapOps; state: { project: ProjectConfig; layout: MapLayout; schemas: Record<string, NodeSchema> } } {
   const state = {
     project: {
       version: 2,
@@ -20,7 +21,8 @@ function setup(): { ops: MapOps; state: { project: ProjectConfig; layout: MapLay
       edges: [{ from: 'orch', to: 'pg' }],
       createdAt: 0
     } as ProjectConfig,
-    layout: emptyLayout()
+    layout: emptyLayout(),
+    schemas: {} as Record<string, NodeSchema>
   }
   const snap: Snapshot = { project: 'p', repo: 'P', repoPath: '/r', takenAt: 1, surfaces: [{ id: 'orch', name: 'Orchestrator', layer: 'public', tests: { unit: 10 }, coverage: { files: 4, tested: 3 } }, { id: 'demo', name: 'Demo', layer: 'public', audience: 'customers', tests: {} }], edges: [{ from: 'orch', to: 'pg' }], gaps: [] }
   const ops: MapOps = {
@@ -28,7 +30,9 @@ function setup(): { ops: MapOps; state: { project: ProjectConfig; layout: MapLay
     snapshot: () => snap,
     layout: () => state.layout,
     saveProject: (c) => ((state.project = c), { ok: true, config: c }),
-    saveLayout: (l) => void (state.layout = l)
+    saveLayout: (l) => void (state.layout = l),
+    getSchema: (n) => state.schemas[n] ?? null,
+    saveSchema: (n, sch) => void (sch ? (state.schemas[n] = sch) : delete state.schemas[n])
   }
   return { ops, state }
 }
@@ -79,6 +83,16 @@ describe('the map over MCP', () => {
     expect(() => callMapTool(ops, 'update_node', { id: 'orch', role: 'start' })).toThrow(/isn't a role/)
   })
 
+  it('classifies a node as an integration, and defaults code and tooling by layer', () => {
+    const { ops, state } = setup()
+    callMapTool(ops, 'update_node', { id: 'pg', category: 'integration' })
+    expect(state.project.sections.find((x) => x.id === 'pg')!.category).toBe('integration')
+    const map = callMapTool(ops, 'get_map', {}) as { nodes: { id: string; category: string }[] }
+    expect(map.nodes.find((n) => n.id === 'pg')!.category).toBe('integration')
+    expect(map.nodes.find((n) => n.id === 'orch')!.category).toBe('product')
+    expect(() => callMapTool(ops, 'update_node', { id: 'pg', category: 'vendor' })).toThrow(/isn't a classification/)
+  })
+
   it('links two nodes, relabels the link, and unlinks it', () => {
     const { ops, state } = setup()
     callMapTool(ops, 'link_nodes', { from: 'demo', to: 'orch' })
@@ -88,6 +102,37 @@ describe('the map over MCP', () => {
     callMapTool(ops, 'unlink_nodes', { from: 'demo', to: 'orch' })
     expect(state.project.edges).toEqual([{ from: 'orch', to: 'pg' }])
     expect(() => callMapTool(ops, 'unlink_nodes', { from: 'demo', to: 'orch' })).toThrow(/No link/)
+  })
+
+  it('describes a link: how, when, what it uses; and clears a field with null', () => {
+    const { ops, state } = setup()
+    callMapTool(ops, 'link_nodes', { from: 'demo', to: 'orch', kind: 'api', spec: 'paths:\n  /v1/track:\n    post:\n      summary: Record an event\n' })
+    callMapTool(ops, 'link_nodes', { from: 'orch', to: 'pg', kind: 'job', schedule: 'every 5 minutes', notes: 'rollups' })
+    expect(state.project.edges.find((e) => e.from === 'demo')).toEqual({ from: 'demo', to: 'orch', kind: 'api', spec: 'paths:\n  /v1/track:\n    post:\n      summary: Record an event' })
+    expect(linkOut(state.project.edges.find((e) => e.from === 'demo')!)).toMatchObject({ timing: 'realtime', routes: ['POST /v1/track (Record an event)'] })
+    expect(() => callMapTool(ops, 'link_nodes', { from: 'demo', to: 'orch', spec: 'paths:\n  v1/track: {}' })).toThrow(/spec isn't readable/)
+    // (get_map shows the read's lines, so check what it would show for the saved link.)
+    expect(linkOut(state.project.edges.find((e) => e.from === 'orch')!)).toMatchObject({ kind: 'job', timing: 'batch', timingFromKind: true, schedule: 'every 5 minutes' })
+    callMapTool(ops, 'link_nodes', { from: 'orch', to: 'pg', timing: 'async', schedule: null })
+    expect(state.project.edges.find((e) => e.from === 'orch')).toMatchObject({ kind: 'job', timing: 'async', notes: 'rollups' })
+    expect(state.project.edges.find((e) => e.from === 'orch')!.schedule).toBeUndefined()
+    expect(() => callMapTool(ops, 'link_nodes', { from: 'orch', to: 'pg', kind: 'carrier-pigeon' })).toThrow(/isn't a kind/)
+  })
+
+  it('gives a database its schema, in parts, and clears it', () => {
+    const { ops, state } = setup()
+    const out = callMapTool(ops, 'set_node_schema', {
+      id: 'pg',
+      schema: { kind: 'relational', source: 'migrate.js', tables: [{ name: 'members', columns: [{ name: 'user_id', references: { table: 'users' } }] }] }
+    }) as { saved: unknown; warnings: string[] }
+    expect(out.saved).toEqual({ node: 'Postgres', kind: 'relational', tables: 1 })
+    expect(out.warnings).toEqual(['members.user_id references "users", which isn\'t in the schema.'])
+    callMapTool(ops, 'set_node_schema', { id: 'pg', mode: 'merge', schema: { kind: 'relational', tables: [{ name: 'users', columns: [{ name: 'id', pk: true }] }] } })
+    expect((state.schemas.pg as Extract<NodeSchema, { kind: 'relational' }>).tables.map((t) => t.name)).toEqual(['members', 'users'])
+    expect(callMapTool(ops, 'get_node', { id: 'pg' })).toMatchObject({ schema: { kind: 'relational', count: 2 } })
+    expect(() => callMapTool(ops, 'set_node_schema', { id: 'pg', schema: { kind: 'graph' } })).toThrow(/can't be used/)
+    callMapTool(ops, 'clear_node_schema', { id: 'pg' })
+    expect(callMapTool(ops, 'get_node_schema', { id: 'pg' })).toMatchObject({ none: expect.stringMatching(/no schema/) })
   })
 
   it('moves a node to the top row by who reaches it, and removes one', () => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { applyNodeChanges, Background, BackgroundVariant, ConnectionMode, MiniMap, Panel, ReactFlow, ReactFlowProvider, useReactFlow, type Node, type NodeChange } from '@xyflow/react'
+import { applyNodeChanges, Background, BackgroundVariant, ConnectionMode, Panel, ReactFlow, ReactFlowProvider, useReactFlow, type Node, type NodeChange } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import type { Drift, Kind, MapLayout, MapView, ProjectConfig, SectionConfig, Snapshot } from '../../../shared/types'
+import type { Drift, Kind, MapLayout, MapView, Pipeline, ProjectConfig, SectionConfig, Snapshot } from '../../../shared/types'
 import { emptyLayout } from '../../../shared/types'
 import { CARD_H, CARD_W, arrange, layoutInside, minSize, place, targetOf, visibleEdges, zoneHeight, zoneWidth, type GroupBy, type LineStyle, type Placed } from './layout'
 import { route } from './route'
@@ -21,18 +21,30 @@ interface Props {
   onFocus: (id: string | null) => void
   onConfig: (change: (c: ProjectConfig) => ProjectConfig) => void // save a change to the project's configuration
   onAdded: (sectionId: string) => void // a section was just added: its pane opens with the name ready to type
+  pipelines: Pipeline[] // the repo's CI/CD workflows, for the CI/CD view
+  groupBy: GroupBy // which map, picked in the sidebar
+  pickedLinks?: { from: string; to: string }[] | null // the flow view: links picked by clicking a line
+  onPickLinks?: (links: { from: string; to: string }[]) => void
+  schemaNodes?: Set<string> // nodes with a schema: double-clicking one opens it
 }
 
-// Room for the bar at the top, the controls at the bottom left and the minimap at the bottom right.
-// The design's margins: 48px above (under the bar), 32px left, 12px right, 152px below for the controls and minimap.
+// Room for the bar at the top and the controls at the bottom left.
+// Margins: 48px above (under the bar), 32px left, 12px right, 72px below for the controls.
 // Up to 150%, so the map fills a wide screen instead of sitting small in the middle.
-const FIT = { padding: { top: '48px', left: '32px', right: '12px', bottom: '152px' }, maxZoom: 1.5 } as const
+const FIT = { padding: { top: '48px', left: '32px', right: '12px', bottom: '72px' }, maxZoom: 1.5 } as const
 
 type Adding = 'group' | 'section'
 const DRAG_TYPE = 'application/x-floodlight-add'
 const newId = (prefix: string): string => `${prefix}-${Math.random().toString(36).slice(2, 8)}`
 const lineId = (e: { from: string; to: string }): string => `${e.from}>${e.to}`
 type Line = ProjectConfig['edges'][number]
+
+// The layer maps' line options, kept in Settings.
+export const lineStyle = (): LineStyle => (localStorage.getItem('floodlight.lineStyle') === 'straight' ? 'straight' : 'curved')
+export const lineShow = (): LineShow => {
+  const v = localStorage.getItem('floodlight.lines')
+  return v === 'all' || v === 'groups' ? v : 'focus'
+}
 
 export default function FlowMap(props: Props): JSX.Element {
   return (
@@ -42,20 +54,10 @@ export default function FlowMap(props: Props): JSX.Element {
   )
 }
 
-function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onFocus, onConfig, onAdded }: Props): JSX.Element {
-  // The flow view is the main map; the layer views are the other choices. (A new key, so everyone starts on Flow.)
-  const [groupBy, setGroupBy] = useState<GroupBy>(() => {
-    const v = localStorage.getItem('floodlight.view')
-    return v === 'layer' || v === 'reach' ? v : 'flow'
-  })
-  useEffect(() => localStorage.setItem('floodlight.view', groupBy), [groupBy])
-  const [lines, setLines] = useState<LineStyle>('curved')
-  // Every line, or only the ones around what's picked (one line per pair of groups when nothing is).
-  const [show, setShow] = useState<LineShow>(() => {
-    const v = localStorage.getItem('floodlight.lines')
-    return v === 'all' || v === 'groups' ? v : 'focus'
-  })
-  useEffect(() => localStorage.setItem('floodlight.lines', show), [show])
+function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onFocus, onConfig, onAdded, pipelines, groupBy, pickedLinks, onPickLinks, schemaNodes }: Props): JSX.Element {
+  // How lines are drawn, chosen in Settings (Layer maps).
+  const [lines] = useState<LineStyle>(() => lineStyle())
+  const [show] = useState<LineShow>(() => lineShow())
   const [hover, setHover] = useState<string | null>(null) // a card under the pointer: its lines show while it's there
   const dragging = useRef(false)
   const flow = useReactFlow()
@@ -470,7 +472,7 @@ function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onF
   })()
 
   // The flow view (the main map) lays itself out from the links; a node's own map still opens here.
-  if (groupBy === 'flow' && !focus)
+  if ((groupBy === 'flow' || groupBy === 'cicd') && !focus)
     return (
       <ArchView
         snapshot={snapshot}
@@ -479,8 +481,10 @@ function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onF
         selected={selected}
         onSelect={onSelect}
         onFocus={(id) => onFocus(id)}
-        groupBy={groupBy}
-        onGroupBy={setGroupBy}
+        pipelines={groupBy === 'cicd' ? pipelines : undefined}
+        pickedLinks={pickedLinks}
+        onPickLinks={onPickLinks}
+        schemaNodes={schemaNodes}
       />
     )
 
@@ -597,41 +601,6 @@ function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onF
             </>
           ) : (
             <>
-              <label className="bar-pick">
-                View
-                <span className="bar-value">
-                  {groupBy === 'reach' ? 'Who reaches it' : 'Layers'} ▾
-                  <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} aria-label="View">
-                    <option value="flow">Flow</option>
-                    <option value="reach">Who reaches it</option>
-                    <option value="layer">Layers</option>
-                  </select>
-                </span>
-              </label>
-              <span aria-hidden="true">·</span>
-              <label className="bar-pick">
-                Lines
-                <span className="bar-value">
-                  {lines === 'curved' ? 'Curved' : 'Straight'} ▾
-                  <select value={lines} onChange={(e) => setLines(e.target.value as LineStyle)} aria-label="Lines">
-                    <option value="curved">Curved</option>
-                    <option value="straight">Straight</option>
-                  </select>
-                </span>
-              </label>
-              <span aria-hidden="true">·</span>
-              <label className="bar-pick" title="Links on hover: every line grey, a node's own light up when you hover or select it. Links between groups: one line per pair of groups until you pick something. All links: every line in colour.">
-                Show
-                <span className="bar-value">
-                  {show === 'focus' ? 'Links on hover' : show === 'groups' ? 'Links between groups' : 'All links'} ▾
-                  <select value={show} onChange={(e) => setShow(e.target.value as LineShow)} aria-label="Show links">
-                    <option value="focus">Links on hover</option>
-                    <option value="groups">Links between groups</option>
-                    <option value="all">All links</option>
-                  </select>
-                </span>
-              </label>
-              <span aria-hidden="true">·</span>
               <span className="bar-key">
                 <i className="key-line real" />
                 real
@@ -729,18 +698,6 @@ function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onF
           </span>
         </Panel>
 
-        <MiniMap
-          className="minimap"
-          pannable
-          zoomable
-          nodeColor={(n) => (n.type === 'section' ? (n.id === selected ? '#C8F250' : '#3A3A3A') : n.type === 'cluster' ? '#2C2C2C' : '#3A3A3A')}
-          nodeBorderRadius={2}
-          bgColor="#101010"
-          maskColor="rgba(16,16,16,0)"
-          maskStrokeColor="#3A3A3A"
-          maskStrokeWidth={2}
-          style={{ width: 200, height: 128 }}
-        />
       </ReactFlow>
     </div>
     {groupPane}

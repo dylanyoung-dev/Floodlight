@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Background, BackgroundVariant, MiniMap, Panel, ReactFlow, useReactFlow, type Edge as RFEdge, type Node } from '@xyflow/react'
-import type { Edge, NodeRole, ProjectConfig, Snapshot } from '../../../shared/types'
+import { Background, BackgroundVariant, Panel, ReactFlow, useReactFlow, type Edge as RFEdge, type Node } from '@xyflow/react'
+import type { Edge, LinkTiming, NodeCategory, NodeRole, Pipeline, ProjectConfig, Snapshot, Surface } from '../../../shared/types'
+import { LINK_KINDS, categoryOf, timingOf } from '../../../shared/types'
 import { NODE_H, NODE_W, place, plan, type ArchItem, type ArchLine, type CollapseBy, type Direction } from './arch'
 import { archNodeTypes, type ArchCtx } from './archNodes'
 import { edgeTypes, type FlowEdgeT } from './nodes'
-import type { GroupBy } from './layout'
 
 interface Props {
   snapshot: Snapshot
@@ -13,26 +13,54 @@ interface Props {
   selected: string | null
   onSelect: (id: string | null) => void
   onFocus: (id: string) => void // open a node's own map
-  groupBy: GroupBy
-  onGroupBy: (g: GroupBy) => void
+  pipelines?: Pipeline[] // the CI/CD view: the workflows, first, with lines to the nodes they touch
+  pickedLinks?: { from: string; to: string }[] | null // links picked by clicking a line: their pane is open
+  onPickLinks?: (links: { from: string; to: string }[]) => void
+  schemaNodes?: Set<string> // nodes with a schema, which open to it
 }
 
-const FIT = { padding: 0.08, maxZoom: 1.4 } as const
+// A link's timing, as a mark on its label.
+const TIMING_MARK: Record<LinkTiming, string> = { realtime: '⚡', async: '⇢', batch: '⏱' }
+
+// Room for the bar at the top and the controls at the bottom left.
+const FIT = { padding: { top: '64px', left: '32px', right: '32px', bottom: '72px' }, maxZoom: 1.4 } as const
 const stored = <T extends string>(key: string, ok: readonly T[], fallback: T): T => {
   const v = localStorage.getItem(key) as T | null
   return v && ok.includes(v) ? v : fallback
 }
 
 // The flow view, the main map: laid out from its links by ELK, nodes collapsed by provider or type.
-export default function ArchView({ snapshot, project, links, selected, onSelect, onFocus, groupBy, onGroupBy }: Props): JSX.Element {
+export const PIPELINE_KINDS: Record<Pipeline['kind'], string> = { deploy: 'Deploys', checks: 'Checks', manual: 'Manual & scheduled' }
+const shipsTo = (p: Pipeline): string[] => p.deploys.filter((d) => !d.endsWith('preview'))
+
+// A workflow, as a node in the CI/CD view (pinned to the first column).
+function pipelineNode(p: Pipeline): Surface {
+  const ships = shipsTo(p)
+  return {
+    id: p.id,
+    name: p.name,
+    layer: 'tooling',
+    tests: {},
+    tech: { type: PIPELINE_KINDS[p.kind], stack: ['GitHub Actions'] },
+    blurb: ships.length ? `Deploys · ${ships.join(', ')}` : p.everything ? 'Checks · every change' : p.deploys.length ? `Checks · ${p.deploys.join(', ')}` : PIPELINE_KINDS[p.kind]
+  }
+}
+
+export default function ArchView({ snapshot, project, links: archLinks, selected, onSelect, onFocus, pipelines, pickedLinks, onPickLinks, schemaNodes }: Props): JSX.Element {
+  const cicd = !!pipelines
   const flow = useReactFlow()
   const [dir, setDir] = useState<Direction>(() => stored('floodlight.flow.dir', ['RIGHT', 'DOWN'] as const, 'RIGHT'))
   const [by, setBy] = useState<CollapseBy>(() => stored('floodlight.flow.collapse', ['platform', 'type', 'none'] as const, 'platform'))
   const [open, setOpen] = useState<Set<string>>(new Set())
-  // Shared code and tooling (libraries, test suites, scripts) aren't parts of the running system, and they
-  // link to everything; left out of the flow unless asked for.
-  const [code, setCode] = useState(() => localStorage.getItem('floodlight.flow.code') === 'shown')
-  useEffect(() => localStorage.setItem('floodlight.flow.code', code ? 'shown' : 'hidden'), [code])
+  // The flow shows the product. Integrations (services it connects to for its customers) and code and
+  // tooling (libraries, test suites, scripts, which link to everything) come in when asked for.
+  // (CI/CD keeps its own setting, shown by default: the packages are much of what gets published.)
+  const codeKey = cicd ? 'floodlight.cicd.code' : 'floodlight.flow.code'
+  const [code, setCode] = useState(() => (localStorage.getItem(codeKey) ?? (cicd ? 'shown' : 'hidden')) === 'shown')
+  useEffect(() => setCode((localStorage.getItem(codeKey) ?? (cicd ? 'shown' : 'hidden')) === 'shown'), [codeKey, cicd])
+  const [integrations, setIntegrations] = useState(() => localStorage.getItem('floodlight.flow.integrations') === 'shown')
+  const pickCode = (on: boolean): void => (setCode(on), localStorage.setItem(codeKey, on ? 'shown' : 'hidden'))
+  useEffect(() => localStorage.setItem('floodlight.flow.integrations', integrations ? 'shown' : 'hidden'), [integrations])
   const [hover, setHover] = useState<string | null>(null)
   const [laid, setLaid] = useState<{ items: ArchItem[]; lines: ArchLine[] } | null>(null)
   useEffect(() => localStorage.setItem('floodlight.flow.dir', dir), [dir])
@@ -41,9 +69,27 @@ export default function ArchView({ snapshot, project, links, selected, onSelect,
     setOpen(new Set())
   }, [by])
 
-  const roles = useMemo(() => new Map(project.sections.flatMap((c) => (c.role ? [[c.id, c.role] as [string, NodeRole]] : []))), [project.sections])
-  const surfaces = useMemo(() => (code ? snapshot.surfaces : snapshot.surfaces.filter((x) => x.layer !== 'shared' && x.layer !== 'tooling')), [snapshot.surfaces, code])
-  const hiddenCode = snapshot.surfaces.length - surfaces.length
+  const roles = useMemo(() => {
+    const r = new Map(project.sections.flatMap((c) => (c.role ? [[c.id, c.role] as [string, NodeRole]] : [])))
+    for (const p of pipelines ?? []) r.set(p.id, 'entry')
+    return r
+  }, [project.sections, pipelines])
+  const category = useMemo(() => {
+    const config = new Map(project.sections.map((c) => [c.id, c]))
+    return (x: Snapshot['surfaces'][number]): NodeCategory => categoryOf({ layer: x.layer, category: config.get(x.id)?.category })
+  }, [project.sections])
+  const shown = useMemo(() => snapshot.surfaces.filter((x) => ({ product: true, integration: integrations, code })[category(x)]), [snapshot.surfaces, category, code, integrations])
+  // The CI/CD view: the workflows, and lines from each to the nodes it touches (solid when it deploys).
+  // (Nodes no workflow touches are left out of CI/CD.)
+  const touched = useMemo(() => new Set((pipelines ?? []).flatMap((p) => p.touches)), [pipelines])
+  const surfaces = useMemo(() => (pipelines ? [...pipelines.map(pipelineNode), ...shown.filter((x) => touched.has(x.id))] : shown), [pipelines, shown, touched])
+  const untouched = pipelines ? shown.filter((x) => !touched.has(x.id)).length : 0
+  const links = useMemo(
+    () => (pipelines ? pipelines.flatMap((p) => p.touches.map((to) => ({ from: p.id, to, mocked: !shipsTo(p).length }))) : archLinks),
+    [pipelines, archLinks]
+  )
+  const pipelineOf = useMemo(() => new Map((pipelines ?? []).map((p) => [p.id, p])), [pipelines])
+  const count = (c: NodeCategory): number => snapshot.surfaces.filter((x) => category(x) === c).length
   const p = useMemo(() => plan(surfaces, links, by, open), [surfaces, links, by, open])
   useEffect(() => {
     let live = true
@@ -54,7 +100,7 @@ export default function ArchView({ snapshot, project, links, selected, onSelect,
   }, [p, roles, dir])
   // Fit when the layout's shape changes (not on every hover).
   // (After React Flow has measured the new nodes, hence the short wait.)
-  const shape = laid ? `${dir}|${by}|${code}|${[...open].join(',')}|${laid.items.length}` : ''
+  const shape = laid ? `${cicd}|${dir}|${by}|${code}|${integrations}|${[...open].join(',')}|${laid.items.length}` : ''
   useEffect(() => {
     if (!shape) return
     const t = setTimeout(() => void flow.fitView({ ...FIT, duration: 250 }), 80)
@@ -65,11 +111,11 @@ export default function ArchView({ snapshot, project, links, selected, onSelect,
     () => ({
       dir,
       selected,
-      canOpen: (id) => (snapshot.children?.[id]?.length ?? 0) > 0,
+      canOpen: (id) => (snapshot.children?.[id]?.length ?? 0) > 0 || !!schemaNodes?.has(id),
       onOpenGroup: (key) => setOpen((o) => new Set([...o, key])),
       onCloseBox: (key) => setOpen((o) => new Set([...o].filter((k) => k !== key)))
     }),
-    [dir, selected, snapshot.children]
+    [dir, selected, snapshot.children, schemaNodes]
   )
 
   const nodes: Node[] = useMemo(
@@ -77,39 +123,55 @@ export default function ArchView({ snapshot, project, links, selected, onSelect,
       (laid?.items ?? []).map((i): Node => {
         const base = { id: i.id, position: { x: i.x, y: i.y }, ...(i.parent ? { parentId: i.parent } : {}), draggable: false, selectable: false }
         if (i.kind === 'box' || i.kind === 'loose')
-          return { ...base, type: 'archBox', width: i.w, height: i.h, zIndex: 0, data: { key: i.key ?? '', label: i.kind === 'loose' ? 'Not linked yet' : `${i.key} · ${i.members?.length}`, ctx, loose: i.kind === 'loose' } }
+          return { ...base, type: 'archBox', width: i.w, height: i.h, zIndex: 0, data: { key: i.key ?? '', label: i.kind === 'loose' ? (cicd ? 'Not tied to one node: every change, or none on the map' : 'Not linked yet') : `${i.key} · ${i.members?.length}`, ctx, loose: i.kind === 'loose' } }
         if (i.kind === 'group') return { ...base, type: 'archGroup', width: NODE_W, height: NODE_H, zIndex: 2, data: { key: i.key, members: i.members, ctx } }
         return { ...base, type: 'archNode', width: NODE_W, height: NODE_H, zIndex: 2, data: { surface: i.surface, ctx } }
       }),
-    [laid, ctx]
+    [laid, ctx, cicd]
   )
 
   // What's in focus: the hovered or selected node (or the group it's collapsed into), and its neighbours.
-  const lit = useMemo(() => new Set([selected, hover].flatMap((id) => (id ? [p.rep.get(id) ?? id] : []))), [selected, hover, p.rep])
+  // (A selected node that's hidden here, an integration say, lights nothing.)
+  // (A collapsed group is its own id.)
+  // Lines picked by a click: the ones standing for a picked link. While there are some, only they light up.
+  const picked = useMemo(() => {
+    const want = new Set((pickedLinks ?? []).map((l) => `${l.from}>${l.to}`))
+    return new Set((laid?.lines ?? []).filter((l) => l.links.some((k) => want.has(`${k.from}>${k.to}`))).map((l) => l.id))
+  }, [pickedLinks, laid])
+  const edgeOf = useMemo(() => new Map(archLinks.map((e) => [`${e.from}>${e.to}`, e])), [archLinks])
+  const lit0 = useMemo(() => new Set([selected, hover].flatMap((id) => (!id ? [] : p.rep.has(id) ? [p.rep.get(id)!] : id.startsWith('group:') && p.items.some((i) => i.id === id) ? [id] : []))), [selected, hover, p.rep, p.items])
+  const lit = useMemo(() => (picked.size ? new Set((laid?.lines ?? []).filter((l) => picked.has(l.id)).flatMap((l) => [l.from, l.to])) : lit0), [picked, laid, lit0])
   const bright = useMemo(() => {
     const b = new Set(lit)
+    // A workflow that runs on every change touches everything.
+    if ([...lit].some((id) => pipelineOf.get(id)?.everything)) for (const i of laid?.items ?? []) b.add(i.id)
     for (const l of laid?.lines ?? []) {
       if (lit.has(l.from)) b.add(l.to)
       if (lit.has(l.to)) b.add(l.from)
     }
     return b
-  }, [lit, laid])
+  }, [lit, laid, pipelineOf])
   const edges: RFEdge[] = useMemo(
     () =>
       (laid?.lines ?? []).map((l): FlowEdgeT => {
-        const on = lit.has(l.from) || lit.has(l.to)
+        const on = picked.size ? picked.has(l.id) : lit.has(l.from) || lit.has(l.to)
         const tone = l.mocked ? ('mocked' as const) : ('real' as const)
-        const text = l.count > 1 ? `${l.count} links` : l.label
+        const p = pipelineOf.get(l.from)
+        // A single link's label carries its timing: ⚡ real time, ⇢ async, ⏱ batch.
+        const one = l.count === 1 ? edgeOf.get(`${l.links[0].from}>${l.links[0].to}`) : undefined
+        const t = one ? timingOf(one).timing : undefined
+        const own = one ? [t && TIMING_MARK[t], l.label ?? LINK_KINDS.find((k) => k.id === one.kind)?.label].filter(Boolean).join(' ') || undefined : undefined
+        const text = cicd ? (l.count > 1 ? `${l.count} nodes` : p ? shipsTo(p).join(', ') || undefined : undefined) : l.count > 1 ? `${l.count} links` : own
         return {
           id: l.id,
           source: l.from,
           target: l.to,
           type: 'flow',
           zIndex: on ? 1 : 0,
-          data: { tone, straight: true, points: l.points, quiet: !on, mid: true, label: on && text ? [{ text, tone }] : undefined }
+          data: { tone, straight: true, points: l.points, quiet: !on, picked: picked.has(l.id), endLabel: dir, label: on && text ? [{ text, tone }] : undefined }
         }
       }),
-    [laid, lit]
+    [laid, lit, dir, cicd, pipelineOf, picked, edgeOf]
   )
   const dimCss = useMemo(() => {
     if (!lit.size) return ''
@@ -131,36 +193,35 @@ export default function ArchView({ snapshot, project, links, selected, onSelect,
         minZoom={0.1}
         maxZoom={2}
         proOptions={{ hideAttribution: true }}
-        onNodeClick={(_, n) => n.type === 'archNode' && onSelect(n.id)}
+        onNodeClick={(_, n) => (n.type === 'archNode' || n.type === 'archGroup') && onSelect(n.id)}
         onNodeDoubleClick={(_, n) => n.type === 'archNode' && ctx.canOpen(n.id) && onFocus(n.id)}
         onNodeMouseEnter={(_, n) => (n.type === 'archNode' || n.type === 'archGroup') && setHover(n.id)}
         onNodeMouseLeave={(_, n) => setHover((h) => (h === n.id ? null : h))}
         onPaneClick={() => onSelect(null)}
+        onEdgeClick={(_, e) => {
+          const l = laid?.lines.find((x) => x.id === e.id)
+          if (!l) return
+          if (cicd) onSelect(l.from) // a workflow's line: the workflow
+          else onPickLinks?.(l.links)
+        }}
       >
         <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#222" />
         <Panel position="top-left" className="flow-bar">
-          <label className="bar-pick">
-            View
-            <span className="bar-value">
-              Flow ▾
-              <select value={groupBy} onChange={(e) => onGroupBy(e.target.value as GroupBy)} aria-label="View">
-                <option value="flow">Flow</option>
-                <option value="reach">Who reaches it</option>
-                <option value="layer">Layers</option>
-              </select>
-            </span>
-          </label>
-          <span aria-hidden="true">·</span>
-          <label className="bar-pick">
-            Flow
-            <span className="bar-value">
-              {dir === 'RIGHT' ? 'Left to right' : 'Top to bottom'} ▾
-              <select value={dir} onChange={(e) => setDir(e.target.value as Direction)} aria-label="Flow direction">
-                <option value="RIGHT">Left to right</option>
-                <option value="DOWN">Top to bottom</option>
-              </select>
-            </span>
-          </label>
+          <button
+            type="button"
+            className="bar-icon"
+            onClick={() => setDir((d) => (d === 'RIGHT' ? 'DOWN' : 'RIGHT'))}
+            title={dir === 'RIGHT' ? 'Flowing left to right: click for top to bottom' : 'Flowing top to bottom: click for left to right'}
+            aria-label={dir === 'RIGHT' ? 'Flow left to right (switch to top to bottom)' : 'Flow top to bottom (switch to left to right)'}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {dir === 'RIGHT' ? (
+                <path d="M3 5h5v5H3zM16 14h5v5h-5zM8 7.5h4v9h4" />
+              ) : (
+                <path d="M5 3h5v5H5zM14 16h5v5h-5zM7.5 8v4h9v4" />
+              )}
+            </svg>
+          </button>
           <span aria-hidden="true">·</span>
           <label className="bar-pick">
             Collapse
@@ -174,11 +235,22 @@ export default function ArchView({ snapshot, project, links, selected, onSelect,
             </span>
           </label>
           <span aria-hidden="true">·</span>
+          <label className="bar-pick" title="Third-party services the product connects to for its customers (set a node's classification in its pane)">
+            Integrations
+            <span className="bar-value">
+              {integrations ? 'Shown' : `Hidden (${count('integration')})`} ▾
+              <select value={integrations ? 'shown' : 'hidden'} onChange={(e) => setIntegrations(e.target.value === 'shown')} aria-label="Integrations">
+                <option value="hidden">Hidden</option>
+                <option value="shown">Shown</option>
+              </select>
+            </span>
+          </label>
+          <span aria-hidden="true">·</span>
           <label className="bar-pick" title="Shared libraries, test suites and scripts: part of the code, not the running system">
             Code &amp; tooling
             <span className="bar-value">
-              {code ? 'Shown' : `Hidden${hiddenCode ? ` (${hiddenCode})` : ''}`} ▾
-              <select value={code ? 'shown' : 'hidden'} onChange={(e) => setCode(e.target.value === 'shown')} aria-label="Code and tooling">
+              {code ? 'Shown' : `Hidden (${count('code')})`} ▾
+              <select value={code ? 'shown' : 'hidden'} onChange={(e) => pickCode(e.target.value === 'shown')} aria-label="Code and tooling">
                 <option value="hidden">Hidden</option>
                 <option value="shown">Shown</option>
               </select>
@@ -187,11 +259,11 @@ export default function ArchView({ snapshot, project, links, selected, onSelect,
           <span aria-hidden="true">·</span>
           <span className="bar-key">
             <i className="key-line real" />
-            real
+            {cicd ? 'deploys' : 'real'}
           </span>
           <span className="bar-key">
             <i className="key-line mocked" />
-            mocked
+            {cicd ? 'runs checks' : 'mocked'}
           </span>
         </Panel>
         <Panel position="bottom-left" className="flow-controls">
@@ -200,9 +272,12 @@ export default function ArchView({ snapshot, project, links, selected, onSelect,
               ⤢
             </button>
           </div>
-          <span className="flow-hint">Hover or select a node to light up its links · click a provider or type to open it · double-click a node to open its own map</span>
+          <span className="flow-hint">
+            {cicd
+              ? `${pipelines.length} workflows${untouched ? ` · ${untouched} untouched nodes left out` : ''} · select a workflow or a node to light up what connects them`
+              : 'Hover or select a node to light up its links · a group’s ⤢ button opens it · double-click a node to open its own map'}
+          </span>
         </Panel>
-        <MiniMap className="minimap" pannable zoomable nodeColor={(n) => (n.type === 'archBox' ? '#1c1c1c' : n.id === selected ? '#C8F250' : '#3A3A3A')} nodeBorderRadius={2} bgColor="#101010" maskColor="rgba(16,16,16,0)" maskStrokeColor="#3A3A3A" maskStrokeWidth={2} style={{ width: 200, height: 128 }} />
       </ReactFlow>
       {!laid && <div className="arch-wait muted">Laying out…</div>}
     </div>

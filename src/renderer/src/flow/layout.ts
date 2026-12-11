@@ -7,7 +7,7 @@ import { fmt } from '../util'
 // indented and share columns, and a card goes in the column of the card its line comes from, so lines
 // run straight down where they can. Pure, so it can be tested without React Flow.
 
-export type GroupBy = 'reach' | 'layer' | 'flow' // flow: the main map, laid out from the links (ArchView)
+export type GroupBy = 'reach' | 'layer' | 'flow' | 'cicd' // flow: the main map, laid out from the links (ArchView); cicd: the same, with the workflows and what they touch
 export type LineStyle = 'curved' | 'straight'
 
 export const CARD_W = 200
