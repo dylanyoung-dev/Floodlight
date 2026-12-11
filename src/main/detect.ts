@@ -1,9 +1,11 @@
 import { readdirSync, readFileSync, statSync } from 'fs'
 import { dirname, join, relative, sep } from 'path'
-import type { Kind, KindRule, LayerId, RepoConfig, SurfaceConfig } from '../shared/types'
+import type { Audience, GitInfo, Kind, KindRule, LayerId, SectionConfig } from '../shared/types'
+import { execFileSync } from 'child_process'
 
-// Drafts a repo setup by looking at the repo: workspace folders, API route folders, Lambdas,
-// Playwright projects and dependencies. Read only. The person reviews the draft before it's saved.
+// Finds sections and test kinds by looking at a repo: workspace folders, API routes, Lambdas, Playwright
+// projects and dependencies. Read only. The main sections come back turned on; smaller ones (feature
+// folders, single Lambdas, API route groups) come back turned off, for the person to expose if they want.
 
 export const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'out', 'build', '.next', '.turbo', 'coverage', '.vercel', 'playwright-report', 'test-results'])
 
@@ -132,63 +134,103 @@ function kindForProject(name: string): Kind {
   return 'smoke'
 }
 
-// ---- the draft ----
-export function detectRepo(repo: string): RepoConfig {
+// ---- git ----
+function git(repo: string, args: string[]): string | undefined {
+  try {
+    return execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || undefined
+  } catch {
+    return undefined
+  }
+}
+export function gitInfo(repo: string): { isGitRepo: boolean; git: GitInfo } {
+  const isGitRepo = git(repo, ['rev-parse', '--is-inside-work-tree']) === 'true'
+  if (!isGitRepo) return { isGitRepo, git: {} }
+  return { isGitRepo, git: { remote: git(repo, ['remote', 'get-url', 'origin']), branch: git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']) } }
+}
+
+// ---- sections ----
+type Found = Omit<SectionConfig, 'enabled' | 'source'> & { enabled?: boolean }
+
+export function detectRepo(repo: string): { sections: SectionConfig[]; kindRules: KindRule[] } {
   if (!isDir(repo)) throw new Error(`${repo} isn't a folder`)
-  const surfaces: SurfaceConfig[] = []
+  const sections: SectionConfig[] = []
   const used = new Set<string>()
-  const add = (s: SurfaceConfig): void => {
+  const add = (s: Found): void => {
     let id = s.id
     for (let i = 2; used.has(id); i++) id = `${s.id}-${i}`
     used.add(id)
-    surfaces.push({ ...s, id })
+    sections.push({ ...s, id, enabled: s.enabled ?? true, source: 'detected' })
   }
+  const has = (path: string): boolean => sections.some((s) => s.paths?.includes(path))
 
-  // Apps: each is a surface. Its API routes, when it has them, are a second one.
+  // Apps: each is a section. Its API routes, when it has them, are a second one, and each route group
+  // and feature folder is offered as a smaller one.
   const workspaces = ['apps', 'services'].filter((d) => isDir(join(repo, d)))
   for (const ws of workspaces) {
     for (const name of subdirs(join(repo, ws))) {
       const path = `${ws}/${name}`
-      add({ id: slug(name), name: title(name), layer: appLayer(name), paths: [path] })
+      const app = title(name)
+      const layer = appLayer(name)
+      add({ id: slug(name), name: app, layer, ...(layer === 'public' ? { audience: audienceFor(name) } : {}), paths: [path], note: `app in ${ws}/` })
       for (const api of ['app/api', 'src/app/api', 'pages/api', 'src/pages/api']) {
-        if (isDir(join(repo, path, api))) {
-          // Route tests usually live elsewhere (tests/, features/) and import the route, so match by
-          // import when the app has a path alias for it; otherwise by folder.
-          const imp = aliasFor(join(repo, path), api)
-          add({ id: `${slug(name)}-api`, name: `${title(name)} API routes`, layer: 'interfaces', ...(imp ? { imports: [imp] } : { paths: [`${path}/${api}`] }) })
-          break
+        if (!isDir(join(repo, path, api))) continue
+        // Route tests usually live elsewhere (tests/, features/) and import the route, so match by
+        // import when the app has a path alias for it; otherwise by folder.
+        const match = (sub: string): Partial<Found> => {
+          const imp = aliasFor(join(repo, path), sub)
+          return imp ? { imports: [imp] } : { paths: [`${path}/${sub}`] }
+        }
+        add({ id: `${slug(name)}-api`, name: `${app} API routes`, layer: 'interfaces', note: `${path}/${api}`, ...match(api) })
+        for (const group of subdirs(join(repo, path, api))) {
+          add({ id: `${slug(name)}-api-${slug(group)}`, name: `/api/${group}`, group: `${app} API routes`, layer: 'interfaces', enabled: false, note: `API route group in ${app}`, ...match(`${api}/${group}`) })
+        }
+        break
+      }
+      for (const features of ['features', 'src/features']) {
+        for (const feat of subdirs(join(repo, path, features))) {
+          add({ id: `${slug(name)}-${slug(feat)}`, name: `${app} · ${feat}`, group: app, layer: appLayer(name), enabled: false, paths: [`${path}/${features}/${feat}`], note: `feature folder in ${app}` })
         }
       }
     }
   }
-  for (const name of subdirs(join(repo, 'packages'))) add({ id: slug(name), name, layer: 'shared', paths: [`packages/${name}`] })
+  for (const name of subdirs(join(repo, 'packages'))) add({ id: slug(name), name, layer: 'shared', paths: [`packages/${name}`], note: 'package in packages/' })
 
-  // Lambdas and other serverless functions.
+  // Lambdas and other serverless functions: the folder, and each function as a smaller section.
   for (const path of findDirs(repo, (n) => /^(lambda-functions|lambdas|functions)$/i.test(n), 3)) {
     if (path.startsWith('apps/') || path.startsWith('packages/')) continue
-    add({ id: 'lambdas', name: 'Lambdas', layer: 'internal', paths: [path] })
+    add({ id: 'lambdas', name: 'Lambdas', layer: 'internal', paths: [path], note: path })
+    for (const fn of subdirs(join(repo, path))) {
+      add({ id: `lambda-${slug(fn)}`, name: fn, group: 'Lambdas', layer: 'internal', enabled: false, paths: [`${path}/${fn}`], note: 'Lambda function' })
+    }
   }
 
   // Playwright suites: their folders, and kind rules from their projects.
   const pw = playwrightRules(repo)
   for (const root of pw.roots) {
-    if (root === '.' || surfaces.some((s) => s.paths?.includes(root))) continue
-    add({ id: slug(root) || 'e2e', name: `${title(root.split('/').pop() ?? root)} suite`, layer: 'tooling', paths: [root] })
+    if (root === '.' || has(root)) continue
+    add({ id: slug(root) || 'e2e', name: `${title(root.split('/').pop() ?? root)} suite`, layer: 'tooling', paths: [root], note: 'Playwright suite' })
   }
 
   // Factory tooling folders at the root.
   for (const name of ['scripts', 'tools', 'infrastructure']) {
-    if (isDir(join(repo, name)) && !surfaces.some((s) => s.paths?.includes(name))) add({ id: slug(name), name: title(name), layer: 'tooling', paths: [name] })
+    if (isDir(join(repo, name)) && !has(name)) add({ id: slug(name), name: title(name), layer: 'tooling', paths: [name], note: `${name}/ at the root` })
   }
 
   // Datastores and outside services, from dependencies anywhere in the repo.
   const deps = dependencies(repo)
   for (const svc of SERVICES) {
     const found = [...deps].filter((d) => svc.packages.some((p) => (p.endsWith('/') ? d.startsWith(p) : d === p))).sort()
-    if (found.length) add({ id: svc.id, name: svc.name, layer: svc.layer, imports: found })
+    if (found.length) add({ id: svc.id, name: svc.name, layer: svc.layer, imports: found, note: 'found in package.json dependencies' })
   }
 
-  return { version: 1, surfaces, kindRules: pw.rules, edges: [], detectedAt: Date.now() }
+  return { sections, kindRules: pw.rules }
+}
+
+// Detection run again over a saved project: keeps everything the person has (their edits, their own
+// sections, what's on and off), and adds what's new in the repo, turned off.
+export function mergeDetected(current: SectionConfig[], found: SectionConfig[]): SectionConfig[] {
+  const ids = new Set(current.map((s) => s.id))
+  return [...current, ...found.filter((s) => !ids.has(s.id)).map((s) => ({ ...s, enabled: false, note: `${s.note ?? 'found'} · new` }))]
 }
 
 // JSON with comments and trailing commas, as tsconfig allows. Comments are only stripped outside
@@ -214,6 +256,13 @@ export function parseJsonc(text: string): any {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'))
 }
 
+export function audienceFor(name: string): Audience {
+  if (/mcp/i.test(name)) return 'ai'
+  if (/demo|fixture|sdk|embed|widget|storefront|customer/i.test(name)) return 'customers'
+  if (/marketing|www|landing|site|docs|blog/i.test(name)) return 'public'
+  return 'team'
+}
+
 // The import specifier for a folder inside an app, through its tsconfig path alias:
 // "@/*": ["./*"] makes app/api → '@/app/api'. Undefined when no alias covers it.
 export function aliasFor(appDir: string, folder: string): string | undefined {
@@ -233,8 +282,10 @@ export function aliasFor(appDir: string, folder: string): string | undefined {
   return undefined
 }
 
+// An MCP server is reached by AI assistants, so it sits with the other public surfaces.
 function appLayer(name: string): LayerId {
-  if (/mcp|edge|gateway|api|ingest|worker/i.test(name)) return 'interfaces'
+  if (/mcp/i.test(name)) return 'public'
+  if (/edge|gateway|api|ingest|worker/i.test(name)) return 'interfaces'
   if (/agent|job|queue|cron|service/i.test(name)) return 'internal'
   return 'public'
 }

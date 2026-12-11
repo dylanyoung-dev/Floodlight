@@ -1,8 +1,8 @@
 # Floodlight
 
-A desktop map of the platform's test coverage. It reads a repo (a static parse, no tests run), counts
-unit, smoke, regression, e2e and tooling tests per surface, and lays the surfaces out in layers: public
-on top, internal below. Each refresh is compared with the one before, so drift in coverage shows on the map.
+A desktop architectural map of the platform, with its test coverage on it. It reads a repo (a static parse, no tests run), counts
+unit, smoke, regression, e2e and tooling tests per section, and lays the sections out in layers: public
+on top, internal below. Each read is compared with the one before, so drift in coverage shows on the map.
 
 Built the same way as Night Shift: Electron + React + Vite (electron-vite), packaged with electron-builder,
 and released to Cloudflare R2 with auto-update.
@@ -16,36 +16,181 @@ npm test           # vitest
 npm run typecheck
 ```
 
-On first launch a welcome screen asks for the repo to map. Change it any time in **Settings**.
+On first launch Floodlight asks you to create a project.
 
-## Setting up a repo
+## Projects
 
-When you choose a repo, Floodlight looks at it and drafts a setup for you to check on the **Set up** screen:
+A project is what Floodlight maps. You give it a name and its repo: a folder on this machine, a name
+for the repo, and its git remote and branch (filled in from the repo). Today a project is one repo,
+usually a monorepo. The configuration already holds a list of repos, so a project can span several later.
 
-- **Surfaces** (the boxes on the map): each app and package; Next.js API routes; Lambdas; the Playwright
-  suite; and datastores and outside services found in `package.json` dependencies (Postgres, DynamoDB, S3,
-  Clerk, Stripe, SES, KMS, AI SDKs, Sanity and others).
-- **Test kinds**: read from the Playwright projects in `playwright.config.*` (e.g. `specs/regression` is
-  regression, `specs/control-plane` smoke). For each, choose which surface those specs exercise.
+Switch projects, or add one, from the sidebar. **Project configuration** has each project's settings;
+**Settings** has the general ones (where specs run, the data folder, updates).
 
-A test file counts toward the surface whose folder holds it (deepest folder wins). Surfaces matched by
-package instead count every test that imports the package, as **mocked** if the test `vi.mock()`s it and
-**real** otherwise. API routes are matched by import through the app's tsconfig alias (`@/app/api`),
-because route tests usually live in `tests/` or `features/`, not beside the route.
+### Sections
 
-Files no kind rule covers get their kind from the folder name: `regression/`, `e2e/`, `harness/` or
-`scripts/` (tooling), otherwise unit. Nested checkouts such as git worktrees are skipped.
+Sections are the parts of the platform: the boxes on the map. When a project is created Floodlight finds them:
 
-The setup is kept by Floodlight, never written into the repo: `%APPDATA%\floodlight\repos\<id>\config.json`,
-beside that repo's snapshots. Change it any time from **Settings › Edit setup**.
+- **On the map:** each app and package, Next.js API routes, Lambdas, the Playwright suite, tooling folders,
+  and datastores and outside services found in `package.json` dependencies.
+- **More found in the repo** (off until you add them): feature folders, API route groups and single Lambdas.
+
+A test file counts toward the section whose folder holds it (deepest folder wins). Sections matched by
+package count every test that imports the package, as **mocked** if the test `vi.mock()`s it and **real**
+otherwise. API routes are matched by import through the app's tsconfig alias (`@/app/api`), because route
+tests usually live in `tests/` or `features/`. **Detect again** keeps your changes and adds anything new,
+turned off.
+
+### Test kinds
+
+Read from the Playwright projects in `playwright.config.*` (e.g. `specs/regression` is regression,
+`specs/control-plane` smoke). For each, choose which section those specs exercise. Files no rule covers
+get their kind from the folder name: `regression/`, `e2e/`, `harness/` or `scripts/` (tooling),
+otherwise unit. Nested checkouts such as git worktrees are skipped.
+
+### The rings
+
+Each card has two rings. The outer ring is the share of the section's source files that a test reaches:
+a test imports the file (by relative path, tsconfig alias or workspace package name, but not when it only
+mocks it), or is named after it (`foo.test.ts` for `foo.ts`). For a datastore or outside service, the
+files counted are the ones that use it. The inner ring has a quarter each for unit, smoke, regression and
+e2e, lit when the section has any tests of that kind. It's still a static parse: "reaches" means a test
+touches the file, not that every line runs.
+
+### What each section is
+
+In Project configuration → Sections, each section has a "What it is" picker: one type (Web app, Database,
+Worker…) and the services it's built on (Next.js, Cloudflare Workers, Neon, AWS DynamoDB…). The map shows
+an icon for the type and a logo for each service. Floodlight suggests a choice from the section's
+package.json, config files, modules and `.env.example` (a lime dot on the picker, "Use this"), but never
+sets one by itself. AWS icons are AWS's own Architecture Icons; the other logos come from Simple Icons.
+
+### Lines
+
+Lines run behind the groups and route around them, like elbow connectors: down a clear gutter, across in
+the gap above the group they enter, then into the card. "Lines" in the map's toolbar switches between
+rounded and square corners.
+
+### The Tests page
+
+Every test by name, in one table: its describe blocks, kind, section, and file and line (a link to the
+line on GitHub at the commit that was read). Search covers names, describe blocks and files; filter by
+kind, section or skipped. Names are as written in the code, so a title built at runtime shows its template.
+
+### Following the branch
+
+There's no refresh button. Floodlight follows the branch set in Project configuration on its git remote:
+every minute, and when you come back to the window, it asks the remote for the branch's latest commit
+(`git ls-remote`). Only when that commit is new, or the configuration was saved, does it read again.
+It fetches the commit by URL, which writes nothing but `FETCH_HEAD`, and reads the test files from
+git's objects, so your checkout, uncommitted edits and the branch you have checked out don't matter.
+Git never prompts: it uses the credentials you already have. With no remote set, or one it can't reach,
+it follows your local copy of the branch (shown in amber), and a folder that isn't a git repo is read
+as it is on disk when the configuration changes. Click the status in the top bar to check now.
+The files a read uses are kept locally by git blob id (`files.cache.gz` beside the project's snapshot),
+so after a new commit only the files that changed are read from git.
+
+### The architectural map
+
+An interactive canvas: drag to pan, scroll to zoom. Sections are grouped by who reaches them (your team,
+the public, customer sites, AI assistants, then front doors, inside, data), or by layer. Lines to
+datastores are drawn from the tests: which section's tests use each datastore, for real or mocked.
+Double click a section, or **Open its map**, to see the smaller sections inside it (feature folders,
+route groups, single Lambdas), each counted on its own.
+
+### Arranging the map
+
+Edit the map directly; it saves as you go.
+
+- **Move** a section or a group by dragging it. Drag a group's edge or corner to resize it.
+- **Drop a section into another group** to move it there. Into one of Floodlight's groups, that changes
+  the section's layer (and, in the top row, who reaches it) in the configuration. Into a group you added,
+  it only changes the map. Drop it on open canvas and it gets a new group of its own.
+- **Every node is a card**, outside services and shared code included, so every link between nodes is
+  drawn.
+- **Draw a line** by dragging from a section's dot to another section. Click a line for its toolbar:
+  label, real or mocked, and Delete. Floodlight's own lines (drawn from the tests) can only be hidden;
+  **Show N hidden lines** in the toolbar brings them back.
+- **Links on hover** (the default, under **Show** in the toolbar) keep a busy map readable: every line is
+  thin and grey with no label. Hover or select a node and its own lines light up in colour with their
+  labels, and the cards it isn't linked to fade; select a group to light up the lines in and out of its
+  nodes. **Links between groups** instead draws one line per pair of groups, labelled with how many links
+  it stands for, until you pick something (click one to select the group it leaves). **All links** draws
+  every line in colour.
+- **Link nodes without drawing:** select a section and use **Links → + Link to…** in the right pane (or
+  the gear's **Link to another node**). Choose **It uses…** or **It's used by…**, find the node, and the map
+  draws the line. Each link there can be switched between real and mocked, or removed.
+- **+** adds a group or a section: pick one, then click where it goes, or drag it onto the map. A new
+  section has no folders until you give it some in Project configuration → Sections.
+- **Select** a section or any group to see it in the right pane. Its options are behind the gear there:
+  Rename, a description, Zoom to it, Reset layout, and Delete for groups you added; Rename and Remove
+  from map for sections. A group's pane also lists its sections with their tests together, and has
+  **+ Add a section**. Something you just added opens in the pane with its name ready to type. The canvas
+  is only for arranging.
+- **↻** puts this view back to the automatic layout. Your groups and lines stay.
+
+Positions are kept for each way of grouping and for each section's own map. A section's own map can
+be rearranged but takes no new lines or sections.
+
+### The flow view
+
+The map opens in **Flow**: laid out from its links, like a cloud architecture diagram, with compact
+nodes (icon and name) and lines routed around them by ELK's layered layout. **View** switches to the
+layer maps (**Who reaches it**, **Layers**), which you arrange by hand.
+
+- **Flow:** left to right or top to bottom.
+- **Collapse:** **Providers** (AWS, Cloudflare, Vercel, from each node's stack) gives a provider map;
+  **Types** (Functions, Database…) follows the flow by kind. A collapsed node carries its nodes' links,
+  counted; click it to open it into a box of its nodes, and click the box's name to close it again.
+- **Code & tooling:** shared libraries, test suites and scripts are hidden by default here, since they're
+  part of the code rather than the running system and link to everything.
+- **Role** (in a node's pane, or `role` over MCP): Entry point, Service or End, set by hand. Entry points
+  are laid out first and ends last; without roles, the order comes from the links alone.
+- Hover or select a node to light up its links; double-click one with an inside to open its own map.
+
+Groups you've added and positions you've dragged belong to the layer maps; Flow is laid out each time.
+
+### Claude (MCP)
+
+Claude can read and change the map through a local MCP server, set up the same way as Night Shift's.
+Turn it on or off in Settings → Claude, which also shows the command for Claude Code and the entry for
+Claude Desktop's config. Floodlight must be open for the tools to answer.
+
+| Tool | |
+| --- | --- |
+| `get_map` | Every group with its nodes, each node's type, stack, layer, tests and share of files tested, and the lines |
+| `get_node_types` | The node types and services, the layers, and what each of Floodlight's groups means |
+| `get_node` | One node in full: folders, imports, tests by kind, files without a test, lines in and out |
+| `create_node`, `update_node`, `remove_node` | Add, rename, move, retype or take off a node |
+| `create_group`, `update_group`, `delete_group` | Groups of your own |
+| `link_nodes`, `unlink_nodes` | Link one node to another (the map draws the line), with an optional label or mocked flag; or remove a link |
+
+Claude starts `resources/mcp-bridge.cjs` with Floodlight's own exe (`ELECTRON_RUN_AS_NODE=1`), and the
+bridge passes each message to an endpoint inside the running app (`src/main/mcpServer.ts`). The endpoint
+listens on 127.0.0.1 only, on a random port, with a token made at each start (in `mcp.json` in the data
+folder, removed on quit), and refuses browsers. Changes go through the app's own saves, so the window
+shows them at once. Nothing touches the repo.
+
+### Where it's kept
+
+Nothing is written into the repo. Everything lives in `%APPDATA%\floodlight`:
+
+| | |
+| --- | --- |
+| `settings.json` | General settings and the active project |
+| `projects\<id>\config.json` | The project configuration, as JSON. Edit it on the JSON tab or in your editor; Floodlight checks it before saving. |
+| `projects\<id>\snapshot.json`, `snapshot.prev.json` | The latest read and the one before it, for drift |
+| `projects\<id>\layout.json` | The map as you arranged it: positions, sizes, groups you added, hidden lines. Changing it never starts a read. |
+| `projects\<id>\files.cache.gz` | The files the latest read used, by git blob id |
+| `mcp.json`, `mcp-tools.json` | For the MCP bridge: the running app's port and token (removed on quit), and the tool list |
 
 ## Layout
 
 | | |
 | --- | --- |
-| `src/main` | Electron main process: window, IPC, settings, repo setup detection (`detect.ts`), scanner (`scan.ts`), per-repo storage (`repos.ts`), auto-updater |
+| `src/main` | Electron main process: window, IPC, settings, section detection (`detect.ts`), scanner (`scan.ts`), projects and their JSON (`projects.ts`), auto-updater |
 | `src/preload` | The `window.floodlight` bridge |
-| `src/renderer` | React UI: welcome, repo setup, strata map, detail pane, settings |
+| `src/renderer` | React UI: new project, project configuration, architectural map (React Flow, `flow/`), detail pane, settings |
 | `src/shared` | Types shared by main and renderer |
 | `scripts` | `release.mjs`, `r2.mjs` (Cloudflare R2), `make-icons.mjs` |
 

@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
 import type { Settings, UpdateState } from '../../../shared/types'
+import ClaudeSettings from './ClaudeSettings'
 
 interface Props {
   settings: Settings | null
   onChange: (s: Settings) => void
-  onChooseRepo: () => void
-  onEditSetup: () => void
 }
 
-export default function SettingsView({ settings, onChange, onChooseRepo, onEditSetup }: Props): JSX.Element {
+// General settings: the same for every project. Each project's own configuration is under
+// Project configuration.
+export default function SettingsView({ settings, onChange }: Props): JSX.Element {
   const [update, setUpdate] = useState<UpdateState | null>(null)
   useEffect(() => {
     void window.floodlight.getUpdateState().then(setUpdate)
@@ -22,26 +23,10 @@ export default function SettingsView({ settings, onChange, onChooseRepo, onEditS
       <header className="topbar">
         <div className="topbar-title">
           <h1>Settings</h1>
+          <span className="muted">General, for every project</span>
         </div>
       </header>
       <div className="settings-body">
-        <section className="setting">
-          <h3>Repo</h3>
-          <p className="muted">The repo Floodlight reads. Its setup (surfaces, layers and test kinds) is kept by Floodlight on this machine, not in the repo.</p>
-          <div className="setting-row">
-            <span className="mono">{settings?.repoPath ?? 'None chosen'}</span>
-            <span className="setting-actions">
-              {settings?.repoPath && (
-                <button type="button" className="btn" onClick={onEditSetup}>
-                  Edit setup
-                </button>
-              )}
-              <button type="button" className="btn" onClick={onChooseRepo}>
-                Choose…
-              </button>
-            </span>
-          </div>
-        </section>
         <section className="setting">
           <h3>Run specs on</h3>
           <div className="segmented">
@@ -50,6 +35,17 @@ export default function SettingsView({ settings, onChange, onChooseRepo, onEditS
                 {t === 'uat' ? 'UAT' : 'Local'}
               </button>
             ))}
+          </div>
+        </section>
+        <ClaudeSettings settings={settings} onChange={onChange} />
+        <section className="setting">
+          <h3>Data</h3>
+          <p className="muted">Settings, and each project's configuration (JSON) and snapshots, are kept in Floodlight's data folder on this machine.</p>
+          <div className="setting-row">
+            <span className="mono">%APPDATA%\floodlight</span>
+            <button type="button" className="btn" onClick={() => window.floodlight.openDataFolder()}>
+              Open folder
+            </button>
           </div>
         </section>
         <section className="setting">

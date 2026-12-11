@@ -2,7 +2,7 @@
   "name": "floodlight",
   "version": "0.1.1",
   "private": true,
-  "description": "Floodlight: test coverage and drift map for the platform's architecture",
+  "description": "Floodlight: an architectural map of the platform, with test coverage and drift",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -17,7 +17,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.11",
+    "elkjs": "^0.9.3"
   },
   "devDependencies": {
     "@fontsource-variable/geist": "^5.2.0",
@@ -26,11 +27,14 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "@xyflow/react": "^12.12.1",
     "electron": "^45.3.2",
     "electron-builder": "^26.18.0",
     "electron-vite": "^2.3.0",
+    "lucide-react": "^1.89.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "simple-icons": "^16.40.0",
     "typescript": "^5.7.2",
     "vite": "^5.4.11",
     "vitest": "^2.1.9"
