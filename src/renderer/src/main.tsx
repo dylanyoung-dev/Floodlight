@@ -4,7 +4,7 @@ import App from './App'
 import Crash from './components/Crash'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
-import './styles.css'
+import './index.css'
 
 // Width of the window buttons drawn over the top bar, as --wco, so the header leaves room for them.
 type Overlay = EventTarget & { visible: boolean; getTitlebarAreaRect(): DOMRect }

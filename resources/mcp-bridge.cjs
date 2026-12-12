@@ -23,18 +23,19 @@ function info() {
   }
 }
 // The tool list from the last time the app ran, so Claude Desktop knows the tools even when the app is closed.
-function savedTools() {
+function saved() {
   try {
-    return JSON.parse(fs.readFileSync(path.join(dataDir, 'mcp-tools.json'), 'utf8')).tools || []
+    return JSON.parse(fs.readFileSync(path.join(dataDir, 'mcp-tools.json'), 'utf8')) || {}
   } catch {
-    return []
+    return {}
   }
 }
+const savedTools = () => saved().tools || []
 
 function post(i, body) {
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { host: '127.0.0.1', port: i.port, path: '/mcp', method: 'POST', timeout: 60000, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${i.token}`, 'Content-Length': Buffer.byteLength(body) } },
+      { host: '127.0.0.1', port: i.port, path: '/mcp', method: 'POST', timeout: 300000, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${i.token}`, 'Content-Length': Buffer.byteLength(body) } },
       (res) => {
         let data = ''
         res.setEncoding('utf8')
@@ -54,10 +55,17 @@ const out = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
 function offline(msg, why) {
   if (msg.id === undefined) return
   if (msg.method === 'initialize')
-    return out({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: (msg.params && msg.params.protocolVersion) || '2025-06-18', capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'floodlight', version: 'offline' } } })
+    return out({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: (msg.params && msg.params.protocolVersion) || '2025-06-18', capabilities: { tools: { listChanged: true }, prompts: {}, resources: {} }, serverInfo: { name: 'floodlight', version: 'offline' } } })
   if (msg.method === 'ping') return out({ jsonrpc: '2.0', id: msg.id, result: {} })
   if (msg.method === 'tools/list') return out({ jsonrpc: '2.0', id: msg.id, result: { tools: savedTools() } })
   if (msg.method === 'tools/call') return out({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: why }], isError: true } })
+  // The mapping skill still reads while the app is closed; its settings need the app.
+  if (msg.method === 'prompts/list') return out({ jsonrpc: '2.0', id: msg.id, result: { prompts: saved().prompts || [] } })
+  if (msg.method === 'resources/list') return out({ jsonrpc: '2.0', id: msg.id, result: { resources: (saved().resources || []).filter((r) => r.uri.startsWith('floodlight://skill/')) } })
+  if (msg.method === 'resources/read' && saved().skill && String(msg.params && msg.params.uri).startsWith('floodlight://skill/'))
+    return out({ jsonrpc: '2.0', id: msg.id, result: { contents: [{ uri: msg.params.uri, mimeType: 'text/markdown', text: saved().skill }] } })
+  if (msg.method === 'prompts/get' && saved().skill)
+    return out({ jsonrpc: '2.0', id: msg.id, result: { messages: [{ role: 'user', content: { type: 'text', text: `${why} Start Floodlight, then run this again: the map's tools need it.\n\n${saved().skill}` } }] } })
   out({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: why } })
 }
 

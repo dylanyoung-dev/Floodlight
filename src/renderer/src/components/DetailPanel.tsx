@@ -10,6 +10,10 @@ import { SCHEMA_KINDS, type SchemaSummary } from '../../../shared/schema'
 import { KIND_LABEL, total } from '../../../shared/types'
 import { fmt, plural, signed } from '../util'
 import { partsNoun, roleOf } from '../flow/layout'
+import { ChevronRight, Database, Maximize2, Play } from 'lucide-react'
+import { LEGEND, ListRow, Pane, PaneBlock, PaneHead, PaneNote, PaneSub, PaneTitle, Pills, Prop, Props as PropList, RowName, Segments, Tiles, type Tier } from './pane'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 interface Props {
   surface: Surface
@@ -32,7 +36,6 @@ interface Props {
 }
 
 // Each smaller section by the best kind of test it has, as the design's bar shows routes.
-type Tier = 'regression' | 'smoke' | 'unit' | 'none'
 const tierOf = (c: Counts): Tier => (c.regression || c.e2e ? 'regression' : c.smoke ? 'smoke' : total(c) ? 'unit' : 'none')
 const TIERS: { id: Tier; label: string }[] = [
   { id: 'regression', label: 'regression' },
@@ -41,64 +44,36 @@ const TIERS: { id: Tier; label: string }[] = [
   { id: 'none', label: 'untested' }
 ]
 
-// A bar of segments in proportion: lime, dim lime, grey, dark.
-function Segments({ parts, height, label }: { parts: [Tier, number][]; height: number; label: string }): JSX.Element {
-  return (
-    <span role="img" aria-label={label} className="segments" style={{ height }}>
-      {parts
-        .filter(([, n]) => n > 0)
-        .map(([t, n]) => (
-          <span key={t} className={`seg-${t}`} style={{ flex: n }} />
-        ))}
-    </span>
-  )
-}
-
-function Inside({ parent, kids, onOpen, onSelect }: { parent: Surface; kids: Surface[]; onOpen: () => void; onSelect: (id: string) => void }): JSX.Element {
+function Inside({ parent, kids, onSelect }: { parent: Surface; kids: Surface[]; onSelect: (id: string) => void }): JSX.Element {
   const sorted = [...kids].sort((a, b) => total(b.tests) - total(a.tests))
   const by = Object.fromEntries(TIERS.map((t) => [t.id, sorted.filter((k) => tierOf(k.tests) === t.id).length])) as Record<Tier, number>
   const tests = sorted.reduce((a, k) => a + total(k.tests), 0)
   return (
-    <>
-      <div className="inside">
-        <div className="inside-head">
-          <h3>Inside this node</h3>
-          <span>
-            {fmt(tests)} tests in {plural(kids.length, partsNoun(parent, 1), partsNoun(parent, 2))}
+    <PaneBlock title="Inside this node" meta={`${fmt(tests)} tests in ${plural(kids.length, partsNoun(parent, 1), partsNoun(parent, 2))}`}>
+      <Segments parts={TIERS.map((t) => [t.id, by[t.id]])} height={10} label={TIERS.map((t) => `${by[t.id]} ${t.label}`).join(', ')} />
+      <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-xs text-muted-foreground">
+        {TIERS.map((t) => (
+          <span key={t.id}>
+            <b className={cn('font-semibold', LEGEND[t.id])}>{fmt(by[t.id])}</b> {t.label}
           </span>
-        </div>
-        <Segments parts={TIERS.map((t) => [t.id, by[t.id]])} height={10} label={TIERS.map((t) => `${by[t.id]} ${t.label}`).join(', ')} />
-        <div className="inside-legend">
-          {TIERS.map((t) => (
-            <span key={t.id}>
-              <b className={`legend-${t.id}`}>{fmt(by[t.id])}</b> {t.label}
-            </span>
-          ))}
-        </div>
+        ))}
       </div>
-      <div>
+      <div className="mt-1">
         {sorted.slice(0, 7).map((k) => {
           const n = total(k.tests)
-          const f = total(k.files ?? {})
           return (
-            <button key={k.id} type="button" className="inside-row" onClick={() => onSelect(k.id)}>
-              <span className="inside-name">
-                <span className="mono">{k.name.replace(`${parent.name} · `, '')}</span>
-                <span className="inside-count">
-                  {k.coverage?.files ? `${Math.round((k.coverage.tested / k.coverage.files) * 100)}% of files · ` : ''}
-                  {n ? `${plural(n, 'test')}` : 'no tests'}
-                </span>
-              </span>
+            <ListRow key={k.id} onClick={() => onSelect(k.id)}>
+              <RowName mono name={k.name.replace(`${parent.name} · `, '')} count={`${k.coverage?.files ? `${Math.round((k.coverage.tested / k.coverage.files) * 100)}% of files · ` : ''}${n ? plural(n, 'test') : 'no tests'}`} />
               <Segments
                 parts={n ? [['regression', (k.tests.regression ?? 0) + (k.tests.e2e ?? 0)], ['smoke', k.tests.smoke ?? 0], ['unit', (k.tests.unit ?? 0) + (k.tests.tooling ?? 0)]] : [['none', 1]]}
-                height={6}
+                height={5}
                 label={n ? `${k.tests.regression ?? 0} regression, ${k.tests.smoke ?? 0} smoke, ${k.tests.unit ?? 0} unit` : 'untested'}
               />
-            </button>
+            </ListRow>
           )
         })}
       </div>
-    </>
+    </PaneBlock>
   )
 }
 
@@ -107,30 +82,25 @@ function Coverage({ c, usedBy }: { c: NonNullable<Surface['coverage']>; usedBy: 
   const pct = Math.round((c.tested / c.files) * 100)
   const left = c.files - c.tested
   return (
-    <div className="inside">
-      <div className="inside-head">
-        <h3>{usedBy ? 'Files that use it, with a test' : 'Files with a test'}</h3>
-        <span>
-          {fmt(c.tested)} of {fmt(c.files)} · {pct}%
-        </span>
-      </div>
+    <PaneBlock title={usedBy ? 'Files that use it, with a test' : 'Files with a test'} meta={`${fmt(c.tested)} of ${fmt(c.files)} · ${pct}%`}>
       <Segments parts={[['regression', c.tested], ['none', left]]} height={10} label={`${c.tested} of ${c.files} files tested`} />
-      <div className="inside-legend">
-        <span>A file counts when a test imports it or is named after it. Mocking it doesn’t count.</span>
-      </div>
+      <span className="text-xs text-muted-foreground">A file counts when a test imports it or is named after it. Mocking it doesn't count.</span>
       {left > 0 && c.untested && (
-        <details className="untested">
-          <summary>
+        <details className="group/u text-xs text-muted-foreground">
+          <summary className="flex cursor-pointer list-none items-center gap-1 py-0.5 hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-3.5 transition-transform group-open/u:rotate-90" />
             {plural(left, 'file')} without a test{left > c.untested.length ? `, first ${c.untested.length}` : ''}
           </summary>
-          {c.untested.map((u) => (
-            <div key={u} className="mono">
-              {u}
-            </div>
-          ))}
+          <div className="mt-1 max-h-72 overflow-auto rounded-md border bg-[#0c0c0c] px-2.5 py-1">
+            {c.untested.map((u) => (
+              <div key={u} className="border-b border-[#1c1c1c] py-1 font-mono text-[11px] [overflow-wrap:anywhere] text-text-2 last:border-b-0">
+                {u}
+              </div>
+            ))}
+          </div>
         </details>
       )}
-    </div>
+    </PaneBlock>
   )
 }
 
@@ -152,12 +122,13 @@ export default function DetailPanel({ surface: s, drift, inside, others, onOpen,
   const tiles = [...TILES, ...(['e2e', 'tooling'] as Kind[]).filter((k) => s.tests[k])]
   const sub = [s.blurb, s.path].filter(Boolean).join(' ')
   const note = others.filter((o) => o.name !== s.name).slice(0, 3)
+  const kindOf = SCHEMA_KINDS.find((k) => k.id === schema?.kind)
   return (
-    <aside className="detail">
-      <div className="detail-head">
-        <div className="detail-top">
-          <span className="detail-eyebrow">Selected · {roleOf(s)}</span>
-          {section && (
+    <Pane>
+      <PaneHead
+        eyebrow={`Selected · ${roleOf(s)}`}
+        action={
+          section && (
             <GearMenu
               label="Section options"
               items={[
@@ -167,129 +138,118 @@ export default function DetailPanel({ surface: s, drift, inside, others, onOpen,
                 onRemove && { label: deletes ? 'Delete section' : 'Remove from map', onClick: onRemove, danger: true, title: deletes ? undefined : 'Turn it back on in Project configuration → Sections' }
               ]}
             />
-          )}
-        </div>
-        {renaming && onRename ? <EditField className="title-input" value={s.name} placeholder="Name" onDone={(v) => (setRenaming(false), v && v !== s.name && onRename(v))} /> : <h2>{s.name}</h2>}
+          )
+        }
+        title={renaming && onRename ? <EditField value={s.name} placeholder="Name" onDone={(v) => (setRenaming(false), v && v !== s.name && onRename(v))} /> : <PaneTitle>{s.name}</PaneTitle>}
+      >
         {s.tech && (
-          <div className="tech-chips" title="Detected from its package.json, config files and modules, or set by hand under Type & stack.">
+          <div className="flex flex-wrap gap-1.5" title="Detected from its package.json, config files and modules, or set by hand under Type & stack.">
             <TechIcons tech={s.tech} size={14} labels />
           </div>
         )}
-        {sub && <span className="detail-sub">{sub}</span>}
-      </div>
+        {sub && <PaneSub>{sub}</PaneSub>}
+      </PaneHead>
 
       {/* What it is: set by hand, and what the flow map is laid out by. */}
       {section && (onTech || onRole || onCategory) && (
-        <div className="props">
+        <PropList>
           {onTech && (
-            <div className="prop-row stacked">
-              <span className="prop-label">Type &amp; stack</span>
-              <TechPicker value={section.tech ?? s.tech} onChange={onTech} />
-            </div>
+            <Prop label="Type & stack" stacked>
+              <div className="tech-inline">
+                <TechPicker value={section.tech ?? s.tech} onChange={onTech} />
+              </div>
+            </Prop>
           )}
           {onCategory && (
-            <div className="prop-row">
-              <span className="prop-label">Classification</span>
-              <div className="seg-pick" role="radiogroup" aria-label="Classification">
-                {NODE_CATEGORIES.map((c) => (
-                  <button key={c.id} type="button" role="radio" aria-checked={categoryOf(section) === c.id} className={categoryOf(section) === c.id ? 'on' : ''} title={c.hint} onClick={() => onCategory(c.id)}>
-                    {c.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <Prop label="Classification">
+              <Pills label="Classification" options={NODE_CATEGORIES} value={categoryOf(section)} onPick={(c) => onCategory(c)} />
+            </Prop>
           )}
           {onRole && (
-            <div className="prop-row">
-              <span className="prop-label">Role</span>
-              <div className="seg-pick" role="radiogroup" aria-label="Role in the flow">
-                {NODE_ROLES.map((r) => (
-                  <button key={r.id} type="button" role="radio" aria-checked={section.role === r.id} className={section.role === r.id ? 'on' : ''} title={`${r.hint}. Click again to clear.`} onClick={() => onRole(section.role === r.id ? undefined : r.id)}>
-                    {r.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <Prop label="Role">
+              <Pills
+                label="Role in the flow"
+                options={NODE_ROLES.map((r) => ({ ...r, hint: `${r.hint}. Click again to clear.` }))}
+                value={section.role}
+                onPick={(r) => onRole(section.role === r ? undefined : r)}
+              />
+            </Prop>
           )}
-        </div>
+        </PropList>
       )}
 
       {/* Its schema: its own level, drawn from what Claude read (set_node_schema). */}
       {schema && onOpenSchema ? (
-        <button type="button" className="schema-open" onClick={onOpenSchema}>
-          <span>
-            <b>Open the schema</b>
-            <span className="muted small">
-              {SCHEMA_KINDS.find((k) => k.id === schema.kind)?.label} · {schema.count} {schema.count === 1 ? SCHEMA_KINDS.find((k) => k.id === schema.kind)?.noun[0] : SCHEMA_KINDS.find((k) => k.id === schema.kind)?.noun[1]}
-              {schema.source ? ` · from ${schema.source}` : ''}
+        <button
+          type="button"
+          className="group flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-lime-dim/70 bg-lime-bg/40 px-3.5 py-2.5 text-left outline-none transition-colors hover:border-lime focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          onClick={onOpenSchema}
+        >
+          <span className="flex items-center gap-3">
+            <Database className="size-4 shrink-0 text-lime" />
+            <span className="flex flex-col gap-0.5">
+              <b className="text-[13px] font-semibold">Open the schema</b>
+              <span className="text-xs text-muted-foreground">
+                {kindOf?.label} · {schema.count} {schema.count === 1 ? kindOf?.noun[0] : kindOf?.noun[1]}
+                {schema.source ? ` · from ${schema.source}` : ''}
+              </span>
             </span>
           </span>
-          <span aria-hidden="true">⤢</span>
+          <Maximize2 className="size-4 text-muted-foreground transition-colors group-hover:text-lime" />
         </button>
       ) : (
         (s.tech?.type === 'Database' || section?.tech?.type === 'Database') && (
-          <p className="muted small schema-hint">No schema yet. Ask Claude to read this database's schema (from migrations, models or infrastructure code) and set it with set_node_schema; it opens here as an ERD.</p>
+          <PaneNote>No schema yet. Ask Claude to read this database's schema (from migrations, models or infrastructure code) and set it with set_node_schema; it opens here as an ERD.</PaneNote>
         )
       )}
 
       {/* What you can do with it: open its own map, run its specs. */}
-      <div className="detail-actions">
-        <button type="button" className="open-map" onClick={onOpen} disabled={!inside?.length} title={inside?.length ? undefined : 'Nothing found inside this section'}>
-          Open its map ⤢
-        </button>
-        <button type="button" className="run" disabled title="Running specs comes next">
-          ▶ Run
-        </button>
+      <div className="grid grid-cols-[1fr_auto] gap-2">
+        <Button size="lg" onClick={onOpen} disabled={!inside?.length} title={inside?.length ? undefined : 'Nothing found inside this section'}>
+          <Maximize2 />
+          Open its map
+        </Button>
+        <Button size="lg" variant="outline" disabled title="Running specs comes next">
+          <Play />
+          Run
+        </Button>
       </div>
       {section?.source === 'user' && !section.paths?.length && !section.imports?.length && (
-        <div className="detail-note">No folders yet, so no tests count toward it. Give it folders or imports in Project configuration → Sections.</div>
+        <PaneNote>No folders yet, so no tests count toward it. Give it folders or imports in Project configuration → Sections.</PaneNote>
       )}
 
-      <div className="tiles">
-        {tiles.map((k) => (
-          <div key={k} className="tile">
-            <span className="tile-label">{KIND_LABEL[k]}</span>
-            <span className="tile-value">
+      <Tiles
+        tiles={tiles.map((k) => ({
+          label: KIND_LABEL[k],
+          value: (
+            <>
               {fmt(s.tests[k] ?? 0)}
-              {drift?.[k] ? <span className={`drift ${drift[k]! > 0 ? 'up' : 'down'}`}>{signed(drift[k]!)}</span> : null}
-            </span>
-            <span className="tile-label">{plural(s.files?.[k] ?? 0, 'file')}</span>
-          </div>
-        ))}
-      </div>
+              {drift?.[k] ? <span className={cn('text-xs font-semibold', drift[k]! > 0 ? 'text-lime' : 'text-bad')}>{signed(drift[k]!)}</span> : null}
+            </>
+          ),
+          sub: plural(s.files?.[k] ?? 0, 'file')
+        }))}
+      />
 
       {s.coverage && s.coverage.files > 0 && <Coverage c={s.coverage} usedBy={s.layer === 'data' || s.layer === 'outside'} />}
 
       {links && <Links id={s.id} {...links} picking={picking} onPicked={() => setPicking(false)} onSelect={onSelect} />}
 
-      {inside && inside.length > 0 && <Inside parent={s} kids={inside} onOpen={onOpen} onSelect={onSelect} />}
+      {inside && inside.length > 0 && <Inside parent={s} kids={inside} onSelect={onSelect} />}
 
       {!inside?.length && s.specs && s.specs.length > 0 && (
-        <div className="inside">
-          <div className="inside-head">
-            <h3>Playwright specs</h3>
-            <span>{fmt(s.specs.length)}</span>
-          </div>
+        <PaneBlock title="Playwright specs" meta={fmt(s.specs.length)}>
           <div>
             {s.specs.slice(0, 50).map((sp) => (
-              <div key={sp.path} className="inside-row static">
-                <span className="inside-name">
-                  <span className="mono">{sp.path}</span>
-                  <span className="inside-count">
-                    {sp.kind} · {plural(sp.tests, 'test')}
-                  </span>
-                </span>
-              </div>
+              <ListRow key={sp.path}>
+                <RowName mono name={sp.path} count={`${sp.kind} · ${plural(sp.tests, 'test')}`} />
+              </ListRow>
             ))}
           </div>
-        </div>
+        </PaneBlock>
       )}
 
-      {note.length > 0 && (
-        <div className="detail-note">
-          Every node opens its own map the same way: {note.map((o) => `${o.name} opens its ${fmt(o.parts)} ${o.noun}`).join(', ')}.
-        </div>
-      )}
-    </aside>
+      {note.length > 0 && <PaneNote>Every node opens its own map the same way: {note.map((o) => `${o.name} opens its ${fmt(o.parts)} ${o.noun}`).join(', ')}.</PaneNote>}
+    </Pane>
   )
 }

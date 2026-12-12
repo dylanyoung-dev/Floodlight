@@ -1,4 +1,5 @@
 import type { NodeSchema, SchemaSummary } from './schema'
+import type { SavedFlow } from './flows'
 // Types shared by the main process, the preload bridge and the renderer.
 
 // The kinds of test Floodlight counts. "tooling" is tests of the factory itself (CI scripts, hooks).
@@ -127,6 +128,8 @@ export interface Edge {
   auto?: boolean // drawn by Floodlight from which tests use which datastore, not by the person
   real?: number // test files that use it for real
   mockedFiles?: number // test files that mock it
+  basis?: 'code' | 'inferred' | 'hand' // read from code, inferred, or added by hand
+  evidence?: string[] // the files that show it
 }
 
 export const LAYER_NAME: Record<LayerId, string> = {
@@ -224,6 +227,8 @@ export interface SectionConfig {
   // What it is: a type and the services it's built on, picked in Project configuration. The map shows
   // icons for these. The read suggests some (Surface.techGuess) but never sets them.
   tech?: Tech
+  basis?: 'code' | 'inferred' | 'hand' // read from code, inferred by whoever mapped it, or added by hand
+  evidence?: string[] // the files that show it, repo-relative
 }
 
 // Test files under a folder are of this kind. Detected from Playwright projects. Deepest folder wins;
@@ -241,12 +246,18 @@ export interface GitInfo {
   branch?: string // the branch Floodlight reads; empty means whatever is checked out
 }
 
-// One repo in a project.
+// One repo in a project (a workspace's repo, as this device sees it: see shared/workspace.ts).
 export interface RepoRef {
   id: string // stable within the project, e.g. "main"
   name: string // e.g. "AmplifyUp monorepo"
-  path: string // the folder on this machine
+  path: string // where it's cloned on this device; '' when it isn't
   git: GitInfo
+  url?: string // identifies it on every device (git.remote)
+  mode?: 'watched' | 'readonly' // watched: its structure is a file in the repo; read only: a snapshot in the workspace
+  file?: string // watched: the structure file's path in the repo
+  available?: boolean // cloned on this device: what needs the code (tests, coverage, refresh) can run
+  mapped?: boolean // its structure is here (mapped, or the file read)
+  commit?: string // the commit its structure was mapped from
 }
 
 export interface ProjectConfig {
@@ -305,7 +316,9 @@ export interface Snapshot {
   branch?: string
   commit?: string // short
   sha?: string // the full commit read
-  via?: 'remote' | 'local' | 'folder' // read from the remote's branch, the local branch, or the folder on disk
+  via?: 'remote' | 'local' | 'folder' | 'none' // read from the remote's branch, the local branch, the folder on disk, or no code (not cloned here)
+  configSig?: string // the structure it was read with: a new one means read again
+  repoShas?: Record<string, string> // each repo's commit read
   version?: number // the scanner that made it (SCAN_VERSION)
   tests?: TestCase[] // every test found, by name
   takenAt: number
@@ -321,7 +334,7 @@ export interface Snapshot {
 export interface WatchState {
   state: 'idle' | 'checking' | 'reading' | 'error'
   branch?: string
-  via?: 'remote' | 'local' | 'folder'
+  via?: 'remote' | 'local' | 'folder' | 'none'
   sha?: string // the commit last read
   checkedAt?: number
   note?: string // e.g. why it's following the local branch instead of the remote
@@ -332,10 +345,62 @@ export interface WatchState {
 export type Drift = Record<string, Counts>
 
 // General settings: the same for every project.
+// This device's own settings (personal: never in a workspace file).
 export interface Settings {
-  activeProject: string | null // project id
+  activeProject: string | null // the open workspace's id
   runTarget: 'local' | 'uat'
   mcp: { enabled: boolean } // this machine: Claude can read and change the map's groups and nodes (local only)
+  workspaces: WorkspaceRef[] // the workspace files this device knows
+  clones: Record<string, string> // where each repo is cloned on this device, by repo (see repoKey)
+  environment: string // which environment's live data to show
+  device: string // this device's name, recorded with each workspace version it saves
+  apiKey: boolean // an API key is stored (encrypted, on this device), for a built-in agent later
+}
+export interface WorkspaceRef {
+  id: string
+  name: string
+  file: string
+}
+
+// A mapping task handed to Claude: the prompt, and whether Claude Code was started with it.
+export interface Handoff {
+  prompt: string
+  launched: boolean
+  error?: string
+}
+export interface RepoInfoView {
+  id: string
+  name: string
+  url: string
+  branch?: string
+  mode: 'watched' | 'readonly'
+  file?: string
+  clonedHere: string | null
+  mappedFrom?: string
+  mapped: boolean
+  nodes: number
+  pendingChange?: boolean
+}
+export interface WorkspaceInfoView {
+  workspace: { id: string; name: string; file: string; version: number; unsaved: boolean } | null
+  repos: RepoInfoView[]
+  environments: { id: string; name: string }[]
+  device: string
+  knownWorkspaces: WorkspaceRef[]
+}
+
+// The open workspace file: where it is, which version is loaded, unsaved changes, and a conflict when the
+// file changed since it was loaded.
+export interface WorkspaceState {
+  id: string
+  file: string
+  version: number
+  savedAt: number
+  savedBy: string
+  unsaved: boolean
+  missing?: boolean // the file isn't there (moved, or not synced yet)
+  conflict?: { version: number; savedAt: number; savedBy: string; note?: string; theirs: string[]; mine: string[] }
+  history: { version: number; savedAt: number; savedBy: string; note?: string; changed: string[] }[]
 }
 
 // Claude and Floodlight's MCP server: whether it runs, and whether each Claude has it.
@@ -366,8 +431,6 @@ export interface FloodlightApi {
   getProject(): Promise<ProjectConfig | null> // the active project
   setActiveProject(id: string): Promise<ProjectConfig | null>
   pickFolder(): Promise<FolderInfo | null>
-  createProject(input: { name: string; repo: Omit<RepoRef, 'id'> }): Promise<ProjectConfig | { error: string }> // detects sections, saves, makes it active
-  detectProject(): Promise<ProjectConfig | { error: string }> // the active project with detection merged in, not saved
   saveProject(config: ProjectConfig): Promise<{ ok: true; config: ProjectConfig } | { error: string }>
   saveProjectJson(json: string): Promise<{ ok: true; config: ProjectConfig } | { error: string }>
   deleteProject(id: string): Promise<void>
@@ -376,6 +439,28 @@ export interface FloodlightApi {
   saveLayout(layout: MapLayout): Promise<void>
   onProject(cb: (c: ProjectConfig) => void): () => void // the configuration changed outside the window (Claude, over MCP)
   onLayout(cb: (l: MapLayout) => void): () => void // likewise the map layout
+  setApiKey(key: string | null): Promise<Settings> // stored encrypted on this device, for a built-in agent later
+
+  // The open workspace (its file, versions, conflicts) and its repos. The project above is it, composed.
+  getWorkspaceState(): Promise<WorkspaceState | null>
+  onWorkspace(cb: (s: WorkspaceState | null) => void): () => void
+  getWorkspaceInfo(): Promise<WorkspaceInfoView>
+  saveWorkspace(): Promise<unknown> // now, rather than after a quiet spell
+  resolveConflict(take: 'theirs' | 'mine'): Promise<void>
+  restoreVersion(version: number): Promise<{ ok: true } | { error: string }>
+  pickWorkspaceFile(kind: 'save' | 'open', name?: string): Promise<string | null>
+  createWorkspace(name: string, file?: string): Promise<{ id: string; file: string } | { error: string }>
+  openWorkspace(file: string): Promise<WorkspaceRef | { error: string }>
+  moveWorkspace(file: string): Promise<{ ok: true } | { error: string }>
+  locateWorkspace(file: string): Promise<{ ok: true } | { error: string }> // the file is somewhere else on this device
+  connectRepo(repo: { url: string; name?: string; branch?: string; mode: 'watched' | 'readonly'; clonePath?: string }, launch: boolean): Promise<Handoff & { repo: RepoInfoView } | { error: string }>
+  updateRepo(id: string, patch: { name?: string; branch?: string | null; mode?: 'watched' | 'readonly'; clonePath?: string | null }): Promise<RepoInfoView | { error: string }>
+  removeRepo(id: string): Promise<unknown>
+  handoff(task: 'onboard' | 'add_repository' | 'refresh', repo: string | undefined, launch: boolean): Promise<Handoff> // a mapping task, to Claude
+  structureHistory(repo: string): Promise<{ sha: string; at: number; author: string; subject: string }[] | { error: string }> // a watched repo's structure file
+  viewStructure(repo: string, sha: string | null): Promise<{ ok: true } | { error: string }> // null: back to the latest
+  openStructurePr(repo: string): Promise<{ url: string } | { error: string }>
+  dropPending(repo: string): Promise<void>
   getMcpInfo(): Promise<McpInfo> // Claude's MCP setup
   linkClaude(target: 'code' | 'desktop', remove?: boolean): Promise<McpInfo & { error?: string }> // add Floodlight to (or take it out of) Claude Code or Claude Desktop
   openClaudeDesktopConfig(): Promise<void>
@@ -395,6 +480,13 @@ export interface FloodlightApi {
   getSchemas(): Promise<SchemaSummary[]> // which nodes have a schema
   getSchema(node: string): Promise<NodeSchema | null>
   onSchema(cb: (node: string) => void): () => void // a node's schema changed (Claude, over MCP)
+  getFlows(): Promise<SavedFlow[]> // the saved flows (Claude makes them over MCP)
+  deleteFlow(id: string): Promise<boolean>
+  favoriteFlow(id: string, on: boolean): Promise<boolean> // star it on the Saved flows page
+  getDraftFlow(): Promise<SavedFlow | null> // the flow Claude showed on the fly (show_flow), not saved
+  saveDraftFlow(): Promise<string | null> // saves it; its new id
+  discardDraftFlow(): Promise<void>
+  onFlows(cb: (id: string) => void): () => void // a flow was saved, starred or deleted ("draft": the one shown on the fly)
 }
 
 export const total = (c: Counts): number => Object.values(c).reduce((a, b) => a + (b ?? 0), 0)

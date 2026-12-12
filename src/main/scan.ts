@@ -87,8 +87,11 @@ export interface Source {
   read(path: string): string
   branch?: string
   sha?: string // the full commit, when reading one
-  via: 'remote' | 'local' | 'folder'
+  via: 'remote' | 'local' | 'folder' | 'none'
 }
+
+// No code: a repo that isn't cloned on this device. The map still shows its structure, with no counts.
+export const emptySource = (): Source => ({ files: [], others: [], read: () => '', via: 'none' })
 
 // The working copy: whatever is on disk, uncommitted edits included.
 export function folderSource(repo: string): Source {
@@ -195,7 +198,7 @@ export function scanProject(config: ProjectConfig, source?: Source): Snapshot {
   const main = config.repos[0]
   if (!main) throw new Error('The project has no repo.')
   const repo = main.path
-  if (!existsSync(repo)) throw new Error(`${repo} doesn't exist`)
+  if (!source && !existsSync(repo)) throw new Error(`${repo} doesn't exist`)
   const inMain = <T extends { repo?: string }>(x: T): boolean => !x.repo || x.repo === main.id
   const sections = config.sections.filter((s) => s.enabled && inMain(s))
   const kindRules = config.kindRules.filter(inMain)

@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Kind, KindRule, LayerId, ProjectConfig, RepoRef, SectionConfig, Tech } from '../../../shared/types'
+import { ExternalLink, Minus, Plus, X } from 'lucide-react'
+import WorkspacePanel from './WorkspacePanel'
+import PageHeader from './PageHeader'
+import { Note, PageBody, Row, Rows, Section } from './page'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Textarea } from '@/components/ui/textarea'
+import type { Kind, KindRule, LayerId, ProjectConfig, SectionConfig, Tech } from '../../../shared/types'
 import { KIND_LABEL, KINDS, LAYER_NAME, LAYERS } from '../../../shared/types'
 import TechPicker from './TechPicker'
 
@@ -17,8 +27,9 @@ const list = (s: string): string[] =>
     .map((x) => x.trim().replace(/\\/g, '/'))
     .filter(Boolean)
 
-// One project's configuration. Saved by Floodlight as JSON (projects\<id>\config.json); nothing is
-// written into the repo.
+// The open workspace: its file, repos and versions (WorkspacePanel), and its nodes, test rules and JSON.
+// Saved to the workspace's levels (shared/workspace.ts): edits here are hand edits, kept apart from what
+// was mapped from the code.
 export default function ProjectConfigView({ project, onSaved, onDeleted }: Props): JSX.Element {
   const [tab, setTab] = useState<Tab>('general')
   const [draft, setDraft] = useState<ProjectConfig>(project)
@@ -37,7 +48,6 @@ export default function ProjectConfigView({ project, onSaved, onDeleted }: Props
     })
   }, [project.id])
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(project), [draft, project])
-  const repo = draft.repos[0]
 
   const openTab = (t: Tab): void => {
     if (t === 'json') setJson(JSON.stringify(draft, null, 2))
@@ -57,26 +67,13 @@ export default function ProjectConfigView({ project, onSaved, onDeleted }: Props
     onSaved(r.config)
   }
 
-  const detect = async (): Promise<void> => {
-    setBusy(true)
-    setError(null)
-    const r = await window.floodlight.detectProject()
-    setBusy(false)
-    if ('error' in r) return setError(r.error)
-    const added = r.sections.length - draft.sections.length
-    setDraft(r)
-    setNotice(added > 0 ? `Found ${added} new ${added === 1 ? 'section' : 'sections'} in the repo, turned off. See “More found in the repo”.` : 'Nothing new in the repo.')
-    setTab('sections')
-  }
-
   const remove = async (): Promise<void> => {
-    if (!window.confirm(`Remove the project "${project.name}" from Floodlight? Its configuration and snapshots are deleted. The repo isn't touched.`)) return
+    if (!window.confirm(`Forget "${project.name}" on this device? Its workspace file isn't touched.`)) return
     await window.floodlight.deleteProject(project.id)
     onDeleted()
   }
 
   // ---- editing helpers ----
-  const setRepo = (patch: Partial<RepoRef>): void => setDraft((d) => ({ ...d, repos: d.repos.map((r, i) => (i === 0 ? { ...r, ...patch } : r)) }))
   const setSection = (id: string, patch: Partial<SectionConfig>): void => setDraft((d) => ({ ...d, sections: d.sections.map((s) => (s.id === id ? { ...s, ...patch } : s)) }))
   const removeSection = (id: string): void => setDraft((d) => ({ ...d, sections: d.sections.filter((s) => s.id !== id) }))
   const addSection = (): void =>
@@ -89,241 +86,199 @@ export default function ProjectConfigView({ project, onSaved, onDeleted }: Props
   const more = draft.sections.filter((s) => !s.enabled)
   const moreGroups = [...new Set(more.map((s) => s.group ?? LAYER_NAME[s.layer]))]
 
+  const tabs: [Tab, string][] = [
+    ['general', 'General'],
+    ['sections', `Sections · ${onMap.length}`],
+    ['kinds', 'Test kinds'],
+    ['json', 'JSON']
+  ]
+
   return (
-    <main className="main">
-      <header className="topbar">
-        <div className="topbar-title">
-          <h1>{draft.name}</h1>
-          <span className="muted">Project configuration</span>
-          {dirty && <span className="pill warn">Unsaved changes</span>}
+    <main data-tw className="flex min-h-0 min-w-0 flex-col">
+      <PageHeader
+        title={draft.name}
+        actions={
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" onClick={() => setDraft(project)} disabled={!dirty || busy}>
+              Discard
+            </Button>
+            <Button onClick={save} disabled={busy || (tab !== 'json' && !dirty)}>
+              {busy ? 'Saving…' : 'Save'}
+            </Button>
+          </div>
+        }
+      >
+        <span className="text-[13px] text-muted-foreground">Workspace</span>
+        {dirty && <Badge variant="warn">Unsaved changes</Badge>}
+      </PageHeader>
+
+      <Tabs value={tab} onValueChange={(v) => openTab(v as Tab)} className="min-h-0 flex-1 gap-0">
+        <div className="border-b px-5 py-2.5">
+          <TabsList>
+            {tabs.map(([t, label]) => (
+              <TabsTrigger key={t} value={t} className="px-3">
+                {label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
         </div>
-        <button type="button" className="btn" onClick={detect} disabled={busy} title="Look at the repo again; keeps your changes and adds anything new, turned off">
-          Detect again
-        </button>
-        <button type="button" className="btn" onClick={() => setDraft(project)} disabled={!dirty || busy}>
-          Discard
-        </button>
-        <button type="button" className="btn primary" onClick={save} disabled={busy || (tab !== 'json' && !dirty)}>
-          {busy ? 'Saving…' : 'Save'}
-        </button>
-      </header>
 
-      <div className="tabs" role="tablist">
-        {(
-          [
-            ['general', 'General'],
-            ['sections', `Sections · ${onMap.length}`],
-            ['kinds', 'Test kinds'],
-            ['json', 'JSON']
-          ] as [Tab, string][]
-        ).map(([t, label]) => (
-          <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => openTab(t)}>
-            {label}
-          </button>
-        ))}
-      </div>
+        <PageBody width="wide">
+          {error && <pre className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 font-mono text-xs whitespace-pre-wrap text-destructive">{error}</pre>}
+          {notice && !error && <div className="rounded-md border border-lime-dim/60 bg-lime-bg px-3 py-2 text-xs text-lime">{notice}</div>}
 
-      <div className="setup">
-        {error && <pre className="welcome-error">{error}</pre>}
-        {notice && !error && <div className="notice">{notice}</div>}
+          <TabsContent value="general" className="flex flex-col gap-9">
+            <Section title="Workspace name">
+              <Input className="max-w-md" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+            </Section>
+            <WorkspacePanel />
+            <Rows className="border-destructive/25">
+              <Row label="Forget this workspace on this device" hint="Its file stays where it is, and other devices keep it.">
+                <Button variant="destructive" size="sm" onClick={remove}>
+                  Forget workspace
+                </Button>
+              </Row>
+            </Rows>
+          </TabsContent>
 
-        {tab === 'general' && repo && (
-          <>
-            <section className="setup-section form">
-              <label className="field">
-                <span>Project name</span>
-                <input className="input" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-              </label>
-            </section>
-            <section className="setup-section form">
-              <div className="setup-head">
-                <h2>Repo</h2>
-                <span className="muted">One repo per project for now. A project will be able to span several repos later.</span>
-              </div>
-              <label className="field">
-                <span>Repo name</span>
-                <input className="input" value={repo.name} onChange={(e) => setRepo({ name: e.target.value })} />
-              </label>
-              <label className="field">
-                <span>Folder</span>
-                <div className="field-row">
-                  <input className="input mono" value={repo.path} onChange={(e) => setRepo({ path: e.target.value })} />
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={async () => {
-                      const info = await window.floodlight.pickFolder()
-                      if (info) setRepo({ path: info.path, git: { remote: repo.git.remote || info.git.remote, branch: repo.git.branch || info.git.branch } })
-                    }}
-                  >
-                    Browse…
-                  </button>
-                </div>
-              </label>
-              <div className="field-pair">
-                <label className="field">
-                  <span>Git remote</span>
-                  <input className="input mono" value={repo.git.remote ?? ''} onChange={(e) => setRepo({ git: { ...repo.git, remote: e.target.value || undefined } })} placeholder="https://github.com/org/repo.git" />
-                </label>
-                <label className="field narrow">
-                  <span>Branch</span>
-                  <input className="input mono" value={repo.git.branch ?? ''} onChange={(e) => setRepo({ git: { ...repo.git, branch: e.target.value || undefined } })} placeholder="checked out" />
-                </label>
-              </div>
-            </section>
-            <section className="setup-section">
-              <div className="setting-row">
-                <span>
-                  Configuration file <span className="muted small">· JSON, kept by Floodlight</span>
-                </span>
-                <button type="button" className="btn" onClick={() => window.floodlight.openProjectFile()}>
-                  Open in editor
-                </button>
-              </div>
-              <div className="setting-row danger">
-                <span>Remove this project from Floodlight. The repo isn’t touched.</span>
-                <button type="button" className="btn" onClick={remove}>
-                  Remove project
-                </button>
-              </div>
-            </section>
-          </>
-        )}
-
-        {tab === 'sections' && (
-          <>
-            <section className="setup-section">
-              <div className="setup-head">
-                <h2>On the map</h2>
-                <span className="muted">
-                  A test file belongs to the section whose folder holds it (the deepest one wins). Sections matched by package count every test that imports the package, as mocked when the test{' '}
-                  <span className="mono">vi.mock()</span>s it.
-                </span>
-              </div>
+          <TabsContent value="sections" className="flex flex-col gap-9">
+            <Section
+              title="On the map"
+              description={
+                <>
+                  A test file belongs to the section whose folder holds it (the deepest one wins). Sections matched by package count every test that imports the package, as mocked when the test <code className="font-mono text-text-2">vi.mock()</code>s it.
+                </>
+              }
+            >
               {LAYERS.map((layer) => {
                 const rows = onMap.filter((s) => s.layer === layer.id)
                 if (!rows.length) return null
                 return (
-                  <div key={layer.id} className="setup-layer">
-                    <div className="eyebrow">{layer.label.split(' · ')[0]}</div>
-                    <table className="table setup-table">
-                      <tbody>
-                        {rows.map((s) => (
-                          <SectionRow key={s.id} s={s} guess={guesses[s.id]} onChange={(p) => setSection(s.id, p)} onRemove={() => removeSection(s.id)} onHide={() => setSection(s.id, { enabled: false })} />
-                        ))}
-                      </tbody>
-                    </table>
+                  <div key={layer.id} className="flex flex-col gap-2">
+                    <div className="text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">{layer.label.split(' · ')[0]}</div>
+                    <div className="divide-y rounded-lg border bg-card">
+                      {rows.map((s) => (
+                        <SectionRow key={s.id} s={s} guess={guesses[s.id]} onChange={(p) => setSection(s.id, p)} onRemove={() => removeSection(s.id)} onHide={() => setSection(s.id, { enabled: false })} />
+                      ))}
+                    </div>
                   </div>
                 )
               })}
-              <button type="button" className="btn small-btn" onClick={addSection}>
-                + Add section
-              </button>
-            </section>
+              <div>
+                <Button variant="outline" size="sm" onClick={addSection}>
+                  <Plus />
+                  Add section
+                </Button>
+              </div>
+            </Section>
 
             {more.length > 0 && (
-              <section className="setup-section">
-                <div className="setup-head">
-                  <h2>More found in the repo · {more.length}</h2>
-                  <span className="muted">Smaller parts Floodlight found but left off the map. Add the ones you want to see. A folder section takes its tests from the section above it (the deepest folder wins).</span>
-                </div>
+              <Section title={`More found in the repo · ${more.length}`} description="Smaller parts Floodlight found but left off the map. Add the ones you want to see. A folder section takes its tests from the section above it (the deepest folder wins).">
                 {moreGroups.map((g) => (
-                  <div key={g} className="setup-layer">
-                    <div className="eyebrow">{g}</div>
-                    <div className="more-list">
+                  <div key={g} className="flex flex-col gap-2">
+                    <div className="text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">{g}</div>
+                    <div className="flex flex-wrap gap-1.5">
                       {more
                         .filter((s) => (s.group ?? LAYER_NAME[s.layer]) === g)
                         .map((s) => (
-                          <button key={s.id} type="button" className="more-chip" onClick={() => setSection(s.id, { enabled: true })} title={(s.paths ?? s.imports ?? []).join(', ')}>
-                            + {s.name}
-                          </button>
+                          <Button key={s.id} variant="outline" size="sm" className="h-7 rounded-full text-muted-2 hover:text-foreground" onClick={() => setSection(s.id, { enabled: true })} title={(s.paths ?? s.imports ?? []).join(', ')}>
+                            <Plus className="size-3.5" />
+                            {s.name}
+                          </Button>
                         ))}
                     </div>
                   </div>
                 ))}
-              </section>
+              </Section>
             )}
-          </>
-        )}
+          </TabsContent>
 
-        {tab === 'kinds' && (
-          <section className="setup-section">
-            <div className="setup-head">
-              <h2>Test kinds</h2>
-              <span className="muted">
-                Which folders hold which kind of test, read from Playwright projects. Anything not covered gets its kind from its folder name: <span className="mono">regression/</span>, <span className="mono">e2e/</span>, <span className="mono">harness/</span>,{' '}
-                <span className="mono">scripts/</span>, otherwise unit.
-              </span>
-            </div>
-            {draft.kindRules.length === 0 && <div className="muted">No Playwright projects found.</div>}
-            {draft.kindRules.length > 0 && (
-              <table className="table setup-table">
-                <thead>
-                  <tr>
-                    <th>Folder</th>
-                    <th>Kind</th>
-                    <th>Counts toward</th>
-                    <th>Found in</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {draft.kindRules.map((r, i) => (
-                    <tr key={i}>
-                      <td>
-                        <input className="input mono" value={r.path} placeholder="e2e/specs/smoke" onChange={(e) => setRule(i, { path: e.target.value.replace(/\\/g, '/') })} />
-                      </td>
-                      <td>
-                        <select className="input" value={r.kind} onChange={(e) => setRule(i, { kind: e.target.value as Kind })}>
-                          {KINDS.map((k) => (
-                            <option key={k} value={k}>
-                              {KIND_LABEL[k]}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <select className="input" value={r.section ?? ''} onChange={(e) => setRule(i, { section: e.target.value || undefined })} title="Which section these tests exercise">
-                          <option value="">Its own folder</option>
-                          {onMap.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="muted small">{r.source ?? 'Added by you'}</td>
-                      <td className="col-x">
-                        <button type="button" className="icon-btn" onClick={() => removeRule(i)} aria-label="Remove">
-                          ×
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            <button type="button" className="btn small-btn" onClick={addRule}>
-              + Add folder
-            </button>
-          </section>
-        )}
+          <TabsContent value="kinds">
+            <Section
+              title="Test kinds"
+              description={
+                <>
+                  Which folders hold which kind of test, read from Playwright projects. Anything not covered gets its kind from its folder name: <code className="font-mono text-text-2">regression/</code>, <code className="font-mono text-text-2">e2e/</code>,{' '}
+                  <code className="font-mono text-text-2">harness/</code>, <code className="font-mono text-text-2">scripts/</code>, otherwise unit.
+                </>
+              }
+            >
+              {draft.kindRules.length === 0 ? (
+                <Note>No Playwright projects found.</Note>
+              ) : (
+                <div className="overflow-hidden rounded-lg border bg-card">
+                  <table className="w-full text-[13px]">
+                    <thead>
+                      <tr className="border-b text-left text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
+                        <th className="px-3 py-2 font-medium">Folder</th>
+                        <th className="px-3 py-2 font-medium">Kind</th>
+                        <th className="px-3 py-2 font-medium">Counts toward</th>
+                        <th className="px-3 py-2 font-medium">Found in</th>
+                        <th className="w-10" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {draft.kindRules.map((r, i) => (
+                        <tr key={i}>
+                          <td className="px-3 py-2">
+                            <Input className="font-mono text-xs" value={r.path} placeholder="e2e/specs/smoke" onChange={(e) => setRule(i, { path: e.target.value.replace(/\\/g, '/') })} />
+                          </td>
+                          <td className="px-3 py-2">
+                            <NativeSelect value={r.kind} onChange={(e) => setRule(i, { kind: e.target.value as Kind })}>
+                              {KINDS.map((k) => (
+                                <option key={k} value={k}>
+                                  {KIND_LABEL[k]}
+                                </option>
+                              ))}
+                            </NativeSelect>
+                          </td>
+                          <td className="px-3 py-2">
+                            <NativeSelect value={r.section ?? ''} onChange={(e) => setRule(i, { section: e.target.value || undefined })} title="Which section these tests exercise">
+                              <option value="">Its own folder</option>
+                              {onMap.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            </NativeSelect>
+                          </td>
+                          <td className="px-3 py-2 text-xs text-muted-foreground">{r.source ?? 'Added by you'}</td>
+                          <td className="px-2 py-2">
+                            <Button variant="ghost" size="icon-sm" onClick={() => removeRule(i)} aria-label="Remove">
+                              <X />
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div>
+                <Button variant="outline" size="sm" onClick={addRule}>
+                  <Plus />
+                  Add folder
+                </Button>
+              </div>
+            </Section>
+          </TabsContent>
 
-        {tab === 'json' && (
-          <section className="setup-section">
-            <div className="setup-head">
-              <h2>JSON</h2>
-              <span className="muted">The whole project configuration. Edit it here and save, or open the file in your editor. Floodlight checks it before saving.</span>
-            </div>
-            <textarea className="json-editor mono" spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} />
-            <div>
-              <button type="button" className="btn small-btn" onClick={() => window.floodlight.openProjectFile()}>
-                Open in editor
-              </button>
-            </div>
-          </section>
-        )}
-      </div>
+          <TabsContent value="json">
+            <Section
+              title="JSON"
+              description="The whole workspace as the map sees it. Edit it here and save, or open the file in your editor. Floodlight checks it before saving."
+              action={
+                <Button variant="outline" size="sm" onClick={() => window.floodlight.openProjectFile()}>
+                  <ExternalLink />
+                  Open in editor
+                </Button>
+              }
+            >
+              <Textarea className="h-[60vh] resize-none font-mono text-xs leading-relaxed [field-sizing:fixed]" spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} />
+            </Section>
+          </TabsContent>
+        </PageBody>
+      </Tabs>
     </main>
   )
 }
@@ -331,45 +286,35 @@ export default function ProjectConfigView({ project, onSaved, onDeleted }: Props
 function SectionRow({ s, guess, onChange, onRemove, onHide }: { s: SectionConfig; guess?: Tech; onChange: (p: Partial<SectionConfig>) => void; onRemove: () => void; onHide: () => void }): JSX.Element {
   const byImport = !!s.imports && !s.paths?.length
   return (
-    <tr>
-      <td className="col-name">
-        <input className="input" value={s.name} onChange={(e) => onChange({ name: e.target.value })} />
-      </td>
-      <td className="col-layer">
-        <select className="input" value={s.layer} onChange={(e) => onChange({ layer: e.target.value as LayerId })}>
-          {LAYERS.map((l) => (
-            <option key={l.id} value={l.id}>
-              {LAYER_NAME[l.id]}
-            </option>
-          ))}
-        </select>
-      </td>
-      <td>
-        <div className="match">
-          <span className="match-tag">{byImport ? 'packages' : 'folders'}</span>
-          <input
-            className="input mono"
-            value={(byImport ? s.imports : s.paths)?.join(', ') ?? ''}
-            placeholder={byImport ? '@clerk/nextjs, stripe' : 'apps/web, packages/ui'}
-            onChange={(e) => onChange(byImport ? { imports: list(e.target.value) } : { paths: list(e.target.value) })}
-          />
-        </div>
-      </td>
-      <td className="col-tech">
-        <TechPicker value={s.tech} guess={guess} onChange={(tech) => onChange({ tech })} />
-      </td>
-      <td className="col-src muted small">{s.source === 'user' ? 'yours' : 'found'}</td>
-      <td className="col-x">
-        {s.source === 'detected' ? (
-          <button type="button" className="icon-btn" onClick={onHide} aria-label={`Take ${s.name} off the map`} title="Take off the map (keeps it under More found)">
-            −
-          </button>
-        ) : (
-          <button type="button" className="icon-btn" onClick={onRemove} aria-label={`Remove ${s.name}`}>
-            ×
-          </button>
-        )}
-      </td>
-    </tr>
+    <div className="grid grid-cols-[minmax(140px,1.1fr)_150px_minmax(180px,2fr)_auto_44px_36px] items-center gap-2 px-3 py-2">
+      <Input value={s.name} onChange={(e) => onChange({ name: e.target.value })} aria-label="Name" />
+      <NativeSelect className="w-full" value={s.layer} onChange={(e) => onChange({ layer: e.target.value as LayerId })} aria-label="Layer">
+        {LAYERS.map((l) => (
+          <option key={l.id} value={l.id}>
+            {LAYER_NAME[l.id]}
+          </option>
+        ))}
+      </NativeSelect>
+      <div className="flex min-w-0 items-center rounded-md border border-input bg-[#0e0e0e] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
+        <span className="shrink-0 border-r border-input px-2 text-[10.5px] tracking-wide text-muted-foreground uppercase">{byImport ? 'packages' : 'folders'}</span>
+        <input
+          className="h-8 min-w-0 flex-1 bg-transparent px-2 font-mono text-xs outline-none placeholder:text-muted-foreground"
+          value={(byImport ? s.imports : s.paths)?.join(', ') ?? ''}
+          placeholder={byImport ? '@clerk/nextjs, stripe' : 'apps/web, packages/ui'}
+          onChange={(e) => onChange(byImport ? { imports: list(e.target.value) } : { paths: list(e.target.value) })}
+        />
+      </div>
+      <TechPicker value={s.tech} guess={guess} onChange={(tech) => onChange({ tech })} />
+      <span className="text-center text-[11px] text-muted-foreground">{s.source === 'user' ? 'yours' : 'found'}</span>
+      {s.source === 'detected' ? (
+        <Button variant="ghost" size="icon-sm" onClick={onHide} aria-label={`Take ${s.name} off the map`} title="Take off the map (keeps it under More found)">
+          <Minus />
+        </Button>
+      ) : (
+        <Button variant="ghost" size="icon-sm" onClick={onRemove} aria-label={`Remove ${s.name}`}>
+          <X />
+        </Button>
+      )}
+    </div>
   )
 }

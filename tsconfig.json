@@ -11,7 +11,9 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
-    "types": ["node"]
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": { "@/*": ["src/renderer/src/*"] }
   },
   "include": ["src/**/*", "electron.vite.config.ts"]
 }

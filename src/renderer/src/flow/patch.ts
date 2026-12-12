@@ -5,8 +5,7 @@ import type { ProjectConfig, Snapshot, Surface } from '../../../shared/types'
 // already matches its configuration, so this changes nothing then. Pure, so it's tested without React.
 export function patchSnapshot(snap: Snapshot, config: ProjectConfig): Snapshot {
   if (snap.project && snap.project !== config.id) return snap
-  const main = config.repos[0]?.id
-  const sections = config.sections.filter((c) => c.enabled && (!c.repo || c.repo === main))
+  const sections = config.sections.filter((c) => c.enabled) // every repo's: a workspace can span several
   const known = new Map<string, Surface>([...Object.values(snap.children ?? {}).flat(), ...snap.surfaces].map((s) => [s.id, s]))
   const order = new Map(snap.surfaces.map((s, i) => [s.id, i]))
   const surfaces = sections

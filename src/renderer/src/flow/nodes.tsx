@@ -50,7 +50,7 @@ export function KindRing({ counts, coverage, size = 36 }: { counts: Counts; cove
   const inner = 2 * Math.PI * 10.5
   const share = coverage?.files ? coverage.tested / coverage.files : 0
   return (
-    <svg width={size} height={size} viewBox="0 0 36 36" aria-hidden="true" className="ring">
+    <svg width={size} height={size} viewBox="0 0 36 36" aria-hidden="true" className="cov-ring">
       <circle cx="18" cy="18" r="16" className="track" />
       {share > 0 && <circle cx="18" cy="18" r="16" className="share" strokeDasharray={`${Math.max(1.5, share * outer)} ${outer}`} transform="rotate(-90 18 18)" />}
       {(['unit', 'smoke', 'regression', 'e2e'] as Kind[]).map((k, i) => (

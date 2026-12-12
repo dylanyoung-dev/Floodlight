@@ -5,6 +5,9 @@ import { KIND_LABEL, total } from '../../../shared/types'
 import { fmt, plural } from '../util'
 import { KindRing } from '../flow/nodes'
 import type { Group } from '../flow/layout'
+import { Plus } from 'lucide-react'
+import { ListRow, Pane, PaneBlock, PaneHead, PaneNote, PaneSub, PaneTitle, RowName, Segments, Tiles } from './pane'
+import { Button } from '@/components/ui/button'
 
 interface Props {
   group: Group
@@ -41,10 +44,10 @@ export default function GroupPanel({ group: g, layerNote, moved, onSelect, onRen
   const untested = items.filter((s) => total(s.tests) === 0).length
   const tiles = [...TILES, ...(['e2e', 'tooling'] as Kind[]).filter((k) => tests[k])]
   return (
-    <aside className="detail">
-      <div className="detail-head">
-        <div className="detail-top">
-          <span className="detail-eyebrow">Selected · {g.custom ? 'Your group' : 'Group'}</span>
+    <Pane>
+      <PaneHead
+        eyebrow={`Selected · ${g.custom ? 'Your group' : 'Group'}`}
+        action={
           <GearMenu
             label="Group options"
             items={[
@@ -55,79 +58,49 @@ export default function GroupPanel({ group: g, layerNote, moved, onSelect, onRen
               onDelete && { label: 'Delete group', onClick: onDelete, danger: true, title: "Its sections go back to Floodlight's groups" }
             ]}
           />
-        </div>
-        {edit === 'name' && onRename ? (
-          <EditField className="title-input" value={g.label} placeholder="Name" onDone={(v) => (setEdit(null), v && v !== g.label && onRename(v))} />
-        ) : (
-          <h2>{g.label}</h2>
-        )}
+        }
+        title={edit === 'name' && onRename ? <EditField value={g.label} placeholder="Name" onDone={(v) => (setEdit(null), v && v !== g.label && onRename(v))} /> : <PaneTitle>{g.label}</PaneTitle>}
+      >
         {edit === 'hint' && onHint ? (
-          <EditField className="hint-input" value={g.hint ?? ''} placeholder="Description" onDone={(v) => (setEdit(null), v !== null && v !== (g.hint ?? '') && onHint(v))} />
+          <EditField className="h-8 text-xs font-normal" value={g.hint ?? ''} placeholder="Description" onDone={(v) => (setEdit(null), v !== null && v !== (g.hint ?? '') && onHint(v))} />
         ) : (
-          g.hint && <span className="detail-sub">{g.hint}</span>
+          g.hint && <PaneSub>{g.hint}</PaneSub>
         )}
-      </div>
+      </PaneHead>
 
       {onAddSection && (
-        <button type="button" className="open-map add-section" onClick={onAddSection}>
-          + Add a section
-        </button>
+        <Button size="lg" onClick={onAddSection}>
+          <Plus />
+          Add a section
+        </Button>
       )}
 
-      <div className="tiles">
-        {tiles.map((k) => (
-          <div key={k} className="tile">
-            <span className="tile-label">{KIND_LABEL[k]}</span>
-            <span className="tile-value">{fmt(tests[k] ?? 0)}</span>
-            <span className="tile-label">{plural(items.filter((s) => s.tests[k]).length, 'section')}</span>
-          </div>
-        ))}
-      </div>
+      <Tiles tiles={tiles.map((k) => ({ label: KIND_LABEL[k], value: fmt(tests[k] ?? 0), sub: plural(items.filter((s) => s.tests[k]).length, 'section') }))} />
 
       {files > 0 && (
-        <div className="inside">
-          <div className="inside-head">
-            <h3>Files with a test</h3>
-            <span>
-              {fmt(tested)} of {fmt(files)} · {Math.round((tested / files) * 100)}%
-            </span>
-          </div>
-          <span role="img" aria-label={`${tested} of ${files} files tested`} className="segments" style={{ height: 10 }}>
-            {tested > 0 && <span className="seg-regression" style={{ flex: tested }} />}
-            {files - tested > 0 && <span className="seg-none" style={{ flex: files - tested }} />}
-          </span>
-        </div>
+        <PaneBlock title="Files with a test" meta={`${fmt(tested)} of ${fmt(files)} · ${Math.round((tested / files) * 100)}%`}>
+          <Segments parts={[['regression', tested], ['none', files - tested]]} height={10} label={`${tested} of ${files} files tested`} />
+        </PaneBlock>
       )}
 
-      <div className="inside">
-        <div className="inside-head">
-          <h3>Sections</h3>
-          <span>
-            {plural(items.length, 'section')}
-            {untested ? ` · ${untested} untested` : ''}
-          </span>
-        </div>
-        {items.length === 0 && <div className="detail-sub">Empty. Drag sections in, or add one.</div>}
+      <PaneBlock title="Sections" meta={`${plural(items.length, 'section')}${untested ? ` · ${untested} untested` : ''}`}>
+        {items.length === 0 && <PaneSub>Empty. Drag sections in, or add one.</PaneSub>}
         <div>
           {items.map((s: Surface) => {
             const n = total(s.tests)
             return (
-              <button key={s.id} type="button" className="inside-row group-row" onClick={() => onSelect(s.id)}>
+              <ListRow key={s.id} className="flex-row items-center gap-2.5" onClick={() => onSelect(s.id)}>
                 <KindRing counts={s.tests} coverage={s.coverage} size={22} />
-                <span className="inside-name">
-                  <span>{s.name}</span>
-                  <span className="inside-count">
-                    {s.coverage?.files ? `${Math.round((s.coverage.tested / s.coverage.files) * 100)}% of files · ` : ''}
-                    {n ? plural(n, 'test') : 'no tests'}
-                  </span>
+                <span className="min-w-0 flex-1">
+                  <RowName name={s.name} count={`${s.coverage?.files ? `${Math.round((s.coverage.tested / s.coverage.files) * 100)}% of files · ` : ''}${n ? plural(n, 'test') : 'no tests'}`} />
                 </span>
-              </button>
+              </ListRow>
             )
           })}
         </div>
-      </div>
+      </PaneBlock>
 
-      {layerNote && <div className="detail-note">{layerNote}</div>}
-    </aside>
+      {layerNote && <PaneNote>{layerNote}</PaneNote>}
+    </Pane>
   )
 }

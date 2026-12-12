@@ -1,6 +1,6 @@
 # Floodlight
 
-A desktop architectural map of the platform, with its test coverage on it. It reads a repo (a static parse, no tests run), counts
+A desktop architectural map of the platform, with its test coverage on it. Claude maps its repos into a shared workspace; Floodlight reads each repo (a static parse, no tests run), counts
 unit, smoke, regression, e2e and tooling tests per section, and lays the sections out in layers: public
 on top, internal below. Each read is compared with the one before, so drift in coverage shows on the map.
 
@@ -16,30 +16,83 @@ npm test           # vitest
 npm run typecheck
 ```
 
-On first launch Floodlight asks you to create a project.
+On first launch Floodlight asks you to create a workspace, or open one.
 
-## Projects
+## Workspaces
 
-A project is what Floodlight maps. You give it a name and its repo: a folder on this machine, a name
-for the repo, and its git remote and branch (filled in from the repo). Today a project is one repo,
-usually a monorepo. The configuration already holds a list of repos, so a project can span several later.
+A workspace is what Floodlight maps: one or more repos, and the map drawn over them. Switch workspaces, or
+add one, from the sidebar. Each workspace's **Configuration** has its file, its repos and where they're
+cloned on this device; **Settings** has this device's name, an API key slot (for a built-in agent later),
+where specs run and updates.
 
-Switch projects, or add one, from the sidebar. **Project configuration** has each project's settings;
-**Settings** has the general ones (where specs run, the data folder, updates).
+### Four levels
+
+What Floodlight keeps falls into four levels, so each has one home and one history:
+
+| Level | What | Where | History |
+| --- | --- | --- | --- |
+| **Structure** | Nodes, lines and schemas read from a repo, and the folders and imports each node counts tests from | Per repo, by its mode (below); cached locally by repo and commit | The repo's |
+| **Workspace** | The repos and their modes, lines between repos, groups, names, descriptions, line labels, layout, hidden items, environments, and nodes added by hand | One file you choose (`<name>.floodlight.json`): put it in a synced folder (OneDrive, Dropbox) to share it between devices | Its own versions |
+| **Personal** | Views (saved flows, collapse and filter choices), where each repo is cloned on this device, the active workspace | This device only | None |
+| **Live** | Tests, coverage, CI, and later errors, cost and performance | This device, per environment | None: rebuilt from structure and the code |
+
+Live data never changes structure or the workspace, and can always be read again.
+
+### Repos: read only or watched
+
+A repo is a URL and a branch. Each has a mode:
+
+- **Read only**: its structure is a snapshot Claude read from the code, kept in the workspace file with
+  the commit it was read at. **Refresh** hands it back to Claude to read again.
+- **Watched**: its structure is a file in the repo, `.floodlight/structure.json`, so the repo's history is
+  its history. Changes made here wait as **pending** on this device until **Open pull request** puts them
+  on a branch (from a throwaway worktree) and opens a PR with `gh`. **History** shows the file's commits;
+  **View** puts an older one on the map, read only.
+
+A repo needn't be cloned on every device. The map comes from the workspace file, so it draws the same
+everywhere. Each device sets its own clone path in the workspace's configuration, and anything that needs
+the code (test counts, coverage, the CI/CD view) says the repo isn't cloned on this device.
+
+### Saving, versions and conflicts
+
+Changes save on their own: a couple of seconds after an edit here, or when Claude calls `save_changes`
+(with a 30-second quiet spell as the fallback, if it doesn't). Each save is one version of the workspace
+file, with who saved it, from which device, a note and what changed. The last 50 are listed in the
+configuration, and **Put back** restores one as a new version.
+
+Before saving, Floodlight reads the file again. If another device saved since this one loaded it, nothing
+is written: a banner says what each side changed, and you choose **Use theirs** or **Keep mine** (saved as
+a new version after theirs, so theirs stays in the history). With nothing unsaved here, another device's
+save simply shows up.
+
+Edits made in the app are kept as the workspace's own, marked as by hand, and override what was read;
+Claude's go into the repo's structure, each node and line marked as read from code (`basis: code`, with
+the files as `evidence`) or `inferred`.
+
+### Connecting a repository
+
+**Connect a repository** takes its URL, a name, the branch, where it's cloned here (optional) and its mode,
+then hands off to Claude: it opens Claude Code in a terminal with the right prompt (or copy the prompt
+yourself). Claude follows the mapping skill (below) and the map fills in as it saves.
+
+### Moving from projects
+
+Projects from before workspaces are moved in on first start: the repo becomes a read-only repo, its 104
+read sections its snapshot, and what was added or changed by hand stays in the workspace. The old files
+are kept in `projects\<id>\before-workspace\`. A `migrate.json` in the data folder
+(`{ "<project id>": { "file": "...", "name": "..." } }`) says where each workspace file goes; without it,
+`Documents\Floodlight`. **Move…** in the configuration moves the file later.
 
 ### Sections
 
-Sections are the parts of the platform: the boxes on the map. When a project is created Floodlight finds them:
-
-- **On the map:** each app and package, Next.js API routes, Lambdas, the Playwright suite, tooling folders,
-  and datastores and outside services found in `package.json` dependencies.
-- **More found in the repo** (off until you add them): feature folders, API route groups and single Lambdas.
+Sections are the parts of the platform: the boxes on the map. Claude finds them by reading the repo (see
+the skill), and you add your own on the map. The scanner no longer proposes sections: it only counts tests
+and coverage for the ones there are.
 
 A test file counts toward the section whose folder holds it (deepest folder wins). Sections matched by
 package count every test that imports the package, as **mocked** if the test `vi.mock()`s it and **real**
 otherwise. API routes are matched by import through the app's tsconfig alias (`@/app/api`), because route
-tests usually live in `tests/` or `features/`. **Detect again** keeps your changes and adds anything new,
-turned off.
+tests usually live in `tests/` or `features/`.
 
 ### Test kinds
 
@@ -59,7 +112,7 @@ touches the file, not that every line runs.
 
 ### What each section is
 
-In Project configuration → Sections, each section has a "What it is" picker: one type (Web app, Database,
+In the workspace configuration → Sections, each section has a "What it is" picker: one type (Web app, Database,
 Worker…) and the services it's built on (Next.js, Cloudflare Workers, Neon, AWS DynamoDB…). The map shows
 an icon for the type and a logo for each service. Floodlight suggests a choice from the section's
 package.json, config files, modules and `.env.example` (a lime dot on the picker, "Use this"), but never
@@ -79,7 +132,7 @@ kind, section or skipped. Names are as written in the code, so a title built at 
 
 ### Following the branch
 
-There's no refresh button. Floodlight follows the branch set in Project configuration on its git remote:
+Live data needs no refresh button. For each repo cloned on this device, Floodlight follows its branch on the git remote:
 every minute, and when you come back to the window, it asks the remote for the branch's latest commit
 (`git ls-remote`). Only when that commit is new, or the configuration was saved, does it read again.
 It fetches the commit by URL, which writes nothing but `FETCH_HEAD`, and reads the test files from
@@ -121,7 +174,7 @@ Edit the map directly; it saves as you go.
   the gear's **Link to another node**). Choose **It uses…** or **It's used by…**, find the node, and the map
   draws the line. Each link there can be switched between real and mocked, or removed.
 - **+** adds a group or a section: pick one, then click where it goes, or drag it onto the map. A new
-  section has no folders until you give it some in Project configuration → Sections.
+  section has no folders until you give it some in the workspace configuration → Sections.
 - **Select** a section or any group to see it in the right pane. Its options are behind the gear there:
   Rename, a description, Zoom to it, Reset layout, and Delete for groups you added; Rename and Remove
   from map for sections. A group's pane also lists its sections with their tests together, and has
@@ -190,6 +243,25 @@ Cloudflare, Vercel, npm, AWS), dashed when it only runs checks or builds a previ
   node to light up the workflows that touch it.
 - Code & tooling is shown here by default, since packages are much of what gets published.
 
+### Saved flows
+
+A flow answers one question about the platform, such as "how is data ingested?" or "what happens when a
+form is submitted?". It's drawn from the map's own data: only the nodes it goes through, with numbered
+steps along the lines between them. **Map → Saved flows** lists them as cards; star the ones you come
+back to and they're listed first.
+
+- Claude makes them. Ask, e.g., "show how data is ingested as a Floodlight flow". It reads the map
+  (`get_map`, `get_node`, including the nodes inside one) and the code. Each step is one hop, with a label,
+  what happens, what moves, its kind and timing, and the file that shows it, plus a note on what each
+  node does in this flow.
+- `show_flow` shows a flow on the fly without saving it. It opens at once, marked as not saved, with
+  Save and Discard (it's also on the Saved flows page until you do either). `save_flow` saves one, or
+  edits one saved before (same id or title; a star is kept); `get_flows` lists them or reads one in full.
+- Every node has to be one Floodlight knows; unknown ids are refused, with the closest ones suggested.
+  A step between nodes the map has no line for is kept, but drawn dashed as not on the map yet.
+- Step through a flow with the pane or the arrow keys: the camera follows each step, and the pane shows
+  its detail and the notes for its two ends. Click a node for its part in the flow; Esc shows it all.
+
 ### Database schemas
 
 A database node can have its schema as a level of its own: an ERD for a relational database, a card per
@@ -221,31 +293,46 @@ Claude Desktop's config. Floodlight must be open for the tools to answer.
 | `get_map` | Every group with its nodes, each node's type, stack, layer, tests and share of files tested, and the lines |
 | `get_node_types` | The node types and services, the layers, and what each of Floodlight's groups means |
 | `get_node` | One node in full: folders, imports, tests by kind, files without a test, lines in and out |
-| `create_node`, `update_node`, `remove_node` | Add, rename, move, retype or take off a node |
+| `create_node`, `update_node`, `remove_node` | Add, rename, move, retype or take off a node; with `repo`, `basis` and `evidence` for where it was read from (`remove_node` with `delete` removes it from the structure) |
 | `create_group`, `update_group`, `delete_group` | Groups of your own |
 | `link_nodes`, `unlink_nodes` | Link one node to another (the map draws the line) and describe the link: label, mocked, kind, timing, an OpenAPI-style `spec` of its routes, endpoints, schedule, notes; or remove a link |
 | `set_node_schema`, `get_node_schema`, `clear_node_schema` | Give a node its schema, in the relational or document shape (in parts, with mode `merge`, for a big one); read it back; remove it |
 | `group_schema` | Put a schema's tables in groups, by path, without sending it again |
+| `get_guidance`, `get_settings` | The mapping skill's steps for a task, and the workspace, its repos and this device's clone paths |
+| `create_workspace`, `add_repository`, `set_repository` | Start a workspace; add a repo; change its name, branch, mode or clone path |
+| `record_read` | Note the commit a read-only repo was read at |
+| `save_changes` | Save everything since the last save as one workspace version, with a note |
+| `open_pull_request` | For a watched repo: put its pending structure on a branch and open a PR |
+| `show_flow`, `save_flow`, `get_flows`, `delete_flow` | Show a flow on the fly (a question answered as steps across the map's nodes) without saving it; save a new one or edit a saved one; list or read them; delete one |
 
 Claude starts `resources/mcp-bridge.cjs` with Floodlight's own exe (`ELECTRON_RUN_AS_NODE=1`), and the
 bridge passes each message to an endpoint inside the running app (`src/main/mcpServer.ts`). The endpoint
 listens on 127.0.0.1 only, on a random port, with a token made at each start (in `mcp.json` in the data
 folder, removed on quit), and refuses browsers. Changes go through the app's own saves, so the window
-shows them at once. Nothing touches the repo.
+shows them at once. Only `open_pull_request` writes to a repo, and only on a new branch.
+
+**The mapping skill** ships with the server (`resources/skills/floodlight-mapping/SKILL.md`): how to
+onboard a workspace, add a repository, refresh a read-only one and handle a watched one, how to read a
+repo, and how to mark what was read from code and what was inferred. Claude gets it as the
+`floodlight://skill/floodlight-mapping` resource, from `get_guidance`, or through the prompts `onboard`,
+`add_repository` and `refresh`; `floodlight://settings` has the workspace's settings. A built-in agent
+will follow the same steps. The bridge serves the skill and prompts even while Floodlight is closed.
 
 ### Where it's kept
 
-Nothing is written into the repo. Everything lives in `%APPDATA%\floodlight`:
+The workspace file is wherever you put it. Everything else is this device's, in `%APPDATA%\floodlight`:
 
 | | |
 | --- | --- |
-| `settings.json` | General settings and the active project |
-| `projects\<id>\config.json` | The project configuration, as JSON. Edit it on the JSON tab or in your editor; Floodlight checks it before saving. |
-| `projects\<id>\snapshot.json`, `snapshot.prev.json` | The latest read and the one before it, for drift |
-| `projects\<id>\layout.json` | The map as you arranged it: positions, sizes, groups you added, hidden lines. Changing it never starts a read. |
+| `settings.json` | This device's settings: its name, its workspaces, the active one, where each repo is cloned (by URL) |
+| `api-key.bin` | The API key, encrypted by the OS (`safeStorage`); never shown again |
+| `projects\<id>\live\<env>\snapshot.json`, `snapshot.prev.json` | The latest live read and the one before it, for drift |
+| `projects\<id>\pending\<repo>.json` | A watched repo's changes not yet in a pull request |
 | `projects\<id>\files.cache.gz` | The files the latest read used, by git blob id |
-| `projects\<id>\schemas\<node>.json` | A node's schema, as Claude gave it |
-| `mcp.json`, `mcp-tools.json` | For the MCP bridge: the running app's port and token (removed on quit), and the tool list |
+| `projects\<id>\flows\<id>.json` | A saved flow (personal) |
+| `projects\<id>\before-workspace\` | The project's files from before workspaces |
+| `cache\structure\<repo>\<commit>.json` | Watched repos' structure files, by commit |
+| `mcp.json`, `mcp-tools.json` | For the MCP bridge: the running app's port and token (removed on quit), and the tools, prompts and skill |
 
 ## Layout
 

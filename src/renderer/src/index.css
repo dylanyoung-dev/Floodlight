@@ -1,0 +1,100 @@
+/* Tailwind and shadcn, with Floodlight's "Graphite and lime" theme. Dark only.
+   Layer order: Tailwind's reset, then the older hand-written styles (styles.css, kept for the map
+   canvases and anything not moved yet), then shadcn components and utilities, which win over both. */
+@layer theme, base, legacy, components, utilities;
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import './styles.css' layer(legacy);
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 8px;
+  --background: #0a0a0a;
+  --foreground: #f2f2f0;
+  --card: #121212;
+  --card-foreground: #f2f2f0;
+  --popover: #161616;
+  --popover-foreground: #f2f2f0;
+  --primary: #c8f250;
+  --primary-foreground: #0e1400;
+  --secondary: #1f1f1f;
+  --secondary-foreground: #f2f2f0;
+  --accent: #1f1f1f;
+  --accent-foreground: #f2f2f0;
+  --destructive: #ff7a6b;
+  --border: #242424;
+  --input: #2c2c2c;
+  --ring: #6f8530;
+  --sidebar: #070707;
+  --sidebar-foreground: #cfcfcb;
+  --sidebar-primary: #c8f250;
+  --sidebar-primary-foreground: #0e1400;
+  --sidebar-accent: #1a1a1a;
+  --sidebar-accent-foreground: #f2f2f0;
+  --sidebar-border: #242424;
+  --sidebar-ring: #6f8530;
+}
+
+@theme {
+  /* Where the sidebar unfolds, and the layout gets its full width (see styles.css's screen sizes). */
+  --breakpoint-wide: 1500px;
+}
+
+@theme inline {
+  --font-sans: 'Geist Variable', system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  /* (Not --muted: styles.css uses that name for its grey text.) */
+  --color-muted: #161616;
+  --color-muted-foreground: #8c8c87;
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  /* Floodlight's own: the lime scale and the line states */
+  --color-lime: #c8f250;
+  --color-lime-hover: #ddfb85;
+  --color-lime-dim: #6f8530;
+  --color-lime-bg: #151a08;
+  --color-mocked: #8ab4ff;
+  --color-warn: #f2b950;
+  --color-bad: #ff7a6b;
+  --color-text-2: #cfcfcb;
+  --color-muted-2: #a8a8a3;
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  body { @apply bg-background text-foreground font-sans antialiased; }
+
+  /* Screens not yet moved to Tailwind were written against the browser's defaults: give those back
+     outside anything marked data-tw (a converted screen), where Tailwind's reset applies as intended. */
+  :is(h1, h2, h3, h4, h5, h6):not(:where([data-tw], [data-tw] *)) { font-size: revert; font-weight: revert; margin: revert; }
+  :is(p, ul, ol, dl, dd, blockquote, figure, pre, hr):not(:where([data-tw], [data-tw] *)) { margin: revert; }
+  :is(ul, ol):not(:where([data-tw], [data-tw] *)) { list-style: revert; padding: revert; }
+  :is(img, svg, video, canvas):not(:where([data-tw], [data-tw] *)) { display: revert; vertical-align: revert; }
+}

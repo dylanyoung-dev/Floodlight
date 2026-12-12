@@ -110,14 +110,29 @@ export function plan(surfaces: Surface[], links: Link[], by: CollapseBy, open: S
 const elk = new ELK()
 
 // Places everything with ELK and routes the lines. roles: set by hand; entry points go first, ends last.
-export async function place(p: Plan, roles: Map<string, NodeRole>, dir: Direction): Promise<{ items: ArchItem[]; lines: ArchLine[] }> {
+// extra: more ELK options for a particular view.
+export async function place(p: Plan, roles: Map<string, NodeRole>, dir: Direction, extra: Record<string, string> = {}): Promise<{ items: ArchItem[]; lines: ArchLine[] }> {
   const roleOf = (i: Plan['items'][number]): NodeRole | undefined => {
     const rs = (i.surface ? [i.surface] : (i.members ?? [])).map((s) => roles.get(s.id))
     return rs.length && rs.every((r) => r === rs[0]) ? rs[0] : undefined
   }
+  // ELK refuses a first-layer node with a line into it (a test suite pointing at an entry point, say), or
+  // a last-layer node with a line out, and then lays out nothing: pin only the ones it will accept.
+  // (A box counts its contents as itself.)
+  const inside = (id: string): Set<string> => {
+    const ids = new Set([id])
+    for (let grew = true; grew; ) {
+      grew = false
+      for (const x of p.items) if (x.parent && ids.has(x.parent) && !ids.has(x.id)) (ids.add(x.id), (grew = true))
+    }
+    return ids
+  }
   const constraint = (i: Plan['items'][number]): Record<string, string> => {
     const r = roleOf(i)
-    return r === 'entry' ? { 'elk.layered.layering.layerConstraint': 'FIRST' } : r === 'end' ? { 'elk.layered.layering.layerConstraint': 'LAST' } : {}
+    if (r !== 'entry' && r !== 'end') return {}
+    const own = inside(i.id)
+    const crossing = p.lines.some((l) => (r === 'entry' ? own.has(l.to) && !own.has(l.from) : own.has(l.from) && !own.has(l.to)))
+    return crossing ? {} : { 'elk.layered.layering.layerConstraint': r === 'entry' ? 'FIRST' : 'LAST' }
   }
   const size = (i: Plan['items'][number]): { width: number; height: number } => {
     if (i.kind === 'loose') {
@@ -161,7 +176,8 @@ export async function place(p: Plan, roles: Map<string, NodeRole>, dir: Directio
       'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
       'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
       'elk.separateConnectedComponents': 'false',
-      'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES'
+      'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+      ...extra
     },
     children: top,
     edges: edgesIn(undefined)

@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Settings } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { cn } from '@/lib/utils'
 
 export interface GearItem {
   label: string
@@ -10,56 +13,35 @@ export interface GearItem {
 }
 
 // The options for what's selected, behind a gear in the right pane's header. The canvas stays for
-// arranging; changing things happens here.
+// arranging; changing things happens here. (Dangerous ones go last, after a line.)
 export default function GearMenu({ items, label = 'Options' }: { items: (GearItem | false | undefined)[]; label?: string }): JSX.Element {
-  const [open, setOpen] = useState(false)
-  const box = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const away = (e: MouseEvent): void => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const esc = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation() // closes the menu only, not the selection
-      setOpen(false)
-    }
-    document.addEventListener('mousedown', away)
-    document.addEventListener('keydown', esc)
-    return () => (document.removeEventListener('mousedown', away), document.removeEventListener('keydown', esc))
-  }, [open])
   const shown = items.filter((i): i is GearItem => !!i)
+  const safe = shown.filter((i) => !i.danger)
+  const danger = shown.filter((i) => i.danger)
+  const item = (i: GearItem): JSX.Element => (
+    <DropdownMenuItem key={i.label} variant={i.danger ? 'destructive' : 'default'} disabled={i.disabled} title={i.title} onSelect={() => i.onClick()}>
+      {i.label}
+    </DropdownMenuItem>
+  )
   return (
-    <div className="gear" ref={box}>
-      <button type="button" className={`gear-btn${open ? ' on' : ''}`} onClick={() => setOpen((o) => !o)} aria-label={label} aria-expanded={open} title={label}>
-        <Settings size={16} strokeWidth={1.8} />
-      </button>
-      {open && (
-        <div className="gear-menu" role="menu">
-          {shown.map((i) => (
-            <button
-              key={i.label}
-              type="button"
-              role="menuitem"
-              className={i.danger ? 'danger' : undefined}
-              disabled={i.disabled}
-              title={i.title}
-              onClick={() => {
-                setOpen(false)
-                i.onClick()
-              }}
-            >
-              {i.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground data-[state=open]:bg-accent data-[state=open]:text-lime" aria-label={label} title={label}>
+          <Settings strokeWidth={1.8} />
+        </Button>
+      </DropdownMenuTrigger>
+      {/* Escape closes the menu only, not the selection behind it. */}
+      <DropdownMenuContent align="end" className="min-w-44" onEscapeKeyDown={(e) => e.stopPropagation()}>
+        {safe.map(item)}
+        {safe.length > 0 && danger.length > 0 && <DropdownMenuSeparator />}
+        {danger.map(item)}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
 // A name or a line of text being changed: Enter or leaving the field keeps it, Escape doesn't.
-export function EditField({ value, placeholder, onDone, className }: { value: string; placeholder: string; onDone: (v: string | null) => void; className: string }): JSX.Element {
+export function EditField({ value, placeholder, onDone, className }: { value: string; placeholder: string; onDone: (v: string | null) => void; className?: string }): JSX.Element {
   const [text, setText] = useState(value)
   const done = useRef(false)
   const finish = (v: string | null): void => {
@@ -69,7 +51,10 @@ export function EditField({ value, placeholder, onDone, className }: { value: st
   }
   return (
     <input
-      className={className}
+      className={cn(
+        'h-9 w-full min-w-0 rounded-md border border-ring bg-[#0e0e0e] px-2.5 text-[15px] font-semibold ring-[3px] ring-ring/40 outline-none placeholder:font-normal placeholder:text-muted-foreground',
+        className
+      )}
       autoFocus
       value={text}
       placeholder={placeholder}

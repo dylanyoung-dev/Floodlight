@@ -1,22 +1,26 @@
 import { app } from 'electron'
 import { createHash, randomBytes } from 'crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { basename, join, resolve } from 'path'
-import type { KindRule, LayerId, MapLayout, ProjectConfig, ProjectSummary, SectionConfig, Snapshot } from '../shared/types'
+import type { KindRule, LayerId, MapLayout, ProjectConfig, SectionConfig, Snapshot } from '../shared/types'
 import { KINDS, LAYERS, emptyLayout } from '../shared/types'
-import { summaryOf, type NodeSchema, type SchemaSummary } from '../shared/schema'
+import type { NodeSchema } from '../shared/schema'
+import { migrate, repoKey } from '../shared/workspace'
+import { Workspace } from './store'
+import type { SavedFlow } from '../shared/flows'
 
-// Each project lives in %APPDATA%\floodlight\projects\<id>\:
-//   config.json          the project configuration (ProjectConfig), editable as JSON
-//   snapshot.json        the latest read
-//   files.cache.gz       the files the latest read used, by git blob id, so the next read is incremental
-//   snapshot.prev.json   the read before it, for drift
-//   layout.json          the map as the person arranged it (MapLayout); changing it never starts a read
-//   schemas/<node>.json  a node's schema (NodeSchema), set by Claude over MCP
-// Nothing is written into the project's repos.
+// This device's own folder for each workspace: %APPDATA%\floodlight\projects\<workspace id>\
+//   live\<environment>\snapshot.json      live data: the latest read (tests, coverage), rebuilt from structure and code
+//   live\<environment>\snapshot.prev.json the read before it, for drift
+//   files.cache.gz      the files the latest read used, by git blob id, so the next read is incremental
+//   flows\<id>.json     a saved flow (personal: this device's own views)
+//   pending\<repo>.json this device's changes to a watched repo's structure, not in the repo yet
+// The map itself (structure and workspace) is in the workspace file (store.ts, shared/workspace.ts).
+// Before workspaces, a project kept its configuration here too (config.json, layout.json, schemas\): those
+// move into a workspace file once (moveIntoWorkspace), and are kept in before-workspace\.
 
 const root = (): string => join(app.getPath('userData'), 'projects')
-const dir = (id: string): string => join(root(), id)
+export const dir = (id: string): string => join(root(), id)
 export const configPath = (id: string): string => join(dir(id), 'config.json')
 export const cachePath = (id: string): string => join(dir(id), 'files.cache.gz') // see filecache.ts
 
@@ -32,58 +36,101 @@ function writeJson(file: string, value: unknown): void {
   writeFileSync(file, JSON.stringify(value, null, 2) + '\n')
 }
 
-// A node's schema (shared/schema.ts), set by Claude over MCP: schemas/<node>.json.
-const schemaDir = (id: string): string => join(dir(id), 'schemas')
-const schemaFile = (id: string, node: string): string => join(schemaDir(id), `${node.replace(/[^\w.-]/g, '_')}.json`)
-export const getSchema = (id: string, node: string): NodeSchema | null => readJson<NodeSchema>(schemaFile(id, node))
-export function saveSchema(id: string, node: string, schema: NodeSchema | null): void {
-  if (schema) writeJson(schemaFile(id, node), schema)
-  else rmSync(schemaFile(id, node), { force: true })
+// Before workspaces, a node's schema was kept here: schemas/<node>.json. Read once, to move it in.
+function oldSchemas(id: string): Record<string, NodeSchema> {
+  const d = join(dir(id), 'schemas')
+  if (!existsSync(d)) return {}
+  const out: Record<string, NodeSchema> = {}
+  for (const f of readdirSync(d).filter((x) => x.endsWith('.json'))) {
+    const s = readJson<NodeSchema>(join(d, f))
+    if (s) out[f.slice(0, -5)] = s
+  }
+  return out
 }
-export function listSchemas(id: string, nodes: string[]): SchemaSummary[] {
-  if (!existsSync(schemaDir(id))) return []
-  return nodes.flatMap((n) => {
-    const s = getSchema(id, n)
-    return s ? [summaryOf(n, s)] : []
-  })
+
+// Saved flows (shared/flows.ts), made by Claude over MCP: flows/<id>.json.
+const flowDir = (id: string): string => join(dir(id), 'flows')
+const flowFile = (id: string, flow: string): string => join(flowDir(id), `${flow.replace(/[^\w.-]/g, '_')}.json`)
+export const getFlow = (id: string, flow: string): SavedFlow | null => readJson<SavedFlow>(flowFile(id, flow))
+export function listFlows(id: string): SavedFlow[] {
+  if (!existsSync(flowDir(id))) return []
+  return readdirSync(flowDir(id))
+    .filter((f) => f.endsWith('.json'))
+    .flatMap((f) => readJson<SavedFlow>(join(flowDir(id), f)) ?? [])
+    .sort((a, b) => a.title.localeCompare(b.title))
+}
+export function saveFlow(id: string, flow: SavedFlow): void {
+  writeJson(flowFile(id, flow.id), flow)
+}
+export function favoriteFlow(id: string, flow: string, on: boolean): SavedFlow | null {
+  const f = getFlow(id, flow)
+  if (!f) return null
+  const { favorite: _was, ...rest } = f
+  const next: SavedFlow = on ? { ...rest, favorite: true } : rest
+  saveFlow(id, next)
+  return next
+}
+export function deleteFlow(id: string, flow: string): boolean {
+  const f = flowFile(id, flow)
+  if (!existsSync(f)) return false
+  rmSync(f, { force: true })
+  return true
 }
 
 export const newProjectId = (): string => `p-${randomBytes(4).toString('hex')}`
-const samePath = (a: string, b: string): boolean => resolve(a).toLowerCase() === resolve(b).toLowerCase()
 
-export function listProjects(): ProjectSummary[] {
+// Projects from before workspaces, still to move in.
+export function oldProjects(): ProjectConfig[] {
   if (!existsSync(root())) return []
   return readdirSync(root(), { withFileTypes: true })
     .filter((e) => e.isDirectory())
-    .map((e) => readJson<ProjectConfig>(configPath(e.name)))
-    .filter((c): c is ProjectConfig => !!c)
-    .map((c) => ({ id: c.id, name: c.name, path: c.repos[0]?.path ?? '' }))
-    .sort((a, b) => a.name.localeCompare(b.name))
+    .flatMap((e) => readJson<ProjectConfig>(configPath(e.name)) ?? [])
 }
-
-export const projectForPath = (path: string): ProjectSummary | undefined => listProjects().find((p) => p.path && samePath(p.path, path))
-
-export const getProject = (id: string): ProjectConfig | null => readJson<ProjectConfig>(configPath(id))
-
-export function saveProject(config: ProjectConfig): ProjectConfig {
+const getProject = (id: string): ProjectConfig | null => readJson<ProjectConfig>(configPath(id))
+function saveProject(config: ProjectConfig): ProjectConfig {
   const saved = { ...config, savedAt: Date.now() }
   writeJson(configPath(config.id), saved)
   return saved
 }
+export const projectForPath = (path: string): ProjectConfig | undefined => oldProjects().find((p) => p.repos[0]?.path && samePath(p.repos[0].path, path))
+const samePath = (a: string, b: string): boolean => resolve(a).toLowerCase() === resolve(b).toLowerCase()
 
-export function deleteProject(id: string): void {
-  if (/^[\w-]+$/.test(id)) rmSync(dir(id), { recursive: true, force: true })
+// Moves a project from before workspaces into a workspace file: its detected sections become the read
+// only repo's snapshot, what was added by hand stays in the workspace, the layout and schemas go with
+// them, and the last read stays as live data. The old files are kept in before-workspace\.
+export function moveIntoWorkspace(id: string, file: string, name: string | undefined, device: string): { clones: Record<string, string> } {
+  const config = getProject(id)
+  if (!config) throw new Error(`No project ${id} to move.`)
+  const layout = { ...emptyLayout(), ...readJson<MapLayout>(join(dir(id), 'layout.json')) }
+  const last = readJson<Snapshot>(join(dir(id), 'snapshot.json'))
+  const { body } = migrate({ config, layout, schemas: oldSchemas(id), commit: last?.sha })
+  if (name) body.name = name
+  if (existsSync(file)) {
+    const there = Workspace.peek(file)
+    if (there.id !== id) throw new Error(`${file} is already another workspace (${there.name}).`)
+  } else Workspace.create(file, dir(id), id, body, device)
+  const keep = join(dir(id), 'before-workspace')
+  mkdirSync(keep, { recursive: true })
+  for (const f of ['config.json', 'layout.json']) if (existsSync(join(dir(id), f))) renameSync(join(dir(id), f), join(keep, f))
+  if (existsSync(join(dir(id), 'schemas'))) renameSync(join(dir(id), 'schemas'), join(keep, 'schemas'))
+  for (const f of ['snapshot.json', 'snapshot.prev.json']) if (existsSync(join(dir(id), f))) renameSync(join(dir(id), f), join(liveDir(id, 'default'), f))
+  const clones: Record<string, string> = {}
+  for (const r of config.repos) if (r.path) clones[repoKey(r.git.remote?.trim() || `file:///${r.path.replace(/\\/g, '/')}`)] = r.path
+  return { clones }
 }
 
-export const getLayout = (id: string): MapLayout => ({ ...emptyLayout(), ...readJson<MapLayout>(join(dir(id), 'layout.json')) })
-export const saveLayout = (id: string, layout: MapLayout): void => writeJson(join(dir(id), 'layout.json'), layout)
-
-export const latestSnapshot = (id: string): Snapshot | null => readJson<Snapshot>(join(dir(id), 'snapshot.json'))
-export const previousSnapshot = (id: string): Snapshot | null => readJson<Snapshot>(join(dir(id), 'snapshot.prev.json'))
-export function saveSnapshot(id: string, next: Snapshot): Snapshot | null {
-  const prev = latestSnapshot(id)
-  if (prev) writeJson(join(dir(id), 'snapshot.prev.json'), prev)
-  writeJson(join(dir(id), 'snapshot.json'), next)
+// Live data, by environment.
+const liveDir = (id: string, env: string): string => {
+  const d = join(dir(id), 'live', env.replace(/[^\w.-]/g, '_'))
+  mkdirSync(d, { recursive: true })
+  return d
+}
+export const latestSnapshot = (id: string, env: string): Snapshot | null => readJson<Snapshot>(join(liveDir(id, env), 'snapshot.json'))
+export const previousSnapshot = (id: string, env: string): Snapshot | null => readJson<Snapshot>(join(liveDir(id, env), 'snapshot.prev.json'))
+export function saveSnapshot(id: string, env: string, next: Snapshot): Snapshot | null {
+  const prev = latestSnapshot(id, env)
+  if (prev) writeJson(join(liveDir(id, env), 'snapshot.prev.json'), prev)
+  writeJson(join(liveDir(id, env), 'snapshot.json'), next)
   return prev
 }
 
@@ -101,8 +148,8 @@ export function problems(c: unknown, id: string): string[] {
   if (!Array.isArray(o.repos) || !o.repos.length) out.push('"repos" must list at least one repo.')
   else
     o.repos.forEach((r, i) => {
-      if (!r || typeof r.id !== 'string' || typeof r.path !== 'string' || !r.path) out.push(`repos[${i}] needs an "id" and a "path".`)
-      else if (!existsSync(r.path)) out.push(`repos[${i}].path ${r.path} doesn't exist on this machine.`)
+      if (!r || typeof r.id !== 'string' || !r.id) out.push(`repos[${i}] needs an "id".`)
+      else if (r.path && !existsSync(r.path)) out.push(`repos[${i}].path ${r.path} doesn't exist on this device.`)
     })
   if (!Array.isArray(o.sections)) out.push('"sections" must be a list.')
   else {
@@ -133,7 +180,7 @@ export function normalize(c: ProjectConfig): ProjectConfig {
     ...c,
     version: 2,
     edges: c.edges ?? [],
-    repos: c.repos.map((r) => ({ ...r, name: r.name || basename(r.path), git: r.git ?? {} })),
+    repos: c.repos.map((r) => ({ ...r, path: r.path ?? '', name: r.name || basename(r.path || r.url || r.id), git: r.git ?? {} })),
     sections: c.sections.map((s) => ({ ...s, enabled: s.enabled ?? true, source: s.source ?? 'user' }))
   }
 }
@@ -148,7 +195,7 @@ interface OldConfig {
 export function migrateOldSetup(repoPath: string | undefined): string | null {
   if (!repoPath) return null
   const existing = projectForPath(repoPath)
-  if (existing) return existing.id
+  if (existing) return existing.id // (then moved into a workspace like any other)
   const hash = createHash('sha1').update(resolve(repoPath).toLowerCase()).digest('hex').slice(0, 12)
   const oldDir = join(app.getPath('userData'), 'repos', hash)
   const old = readJson<OldConfig>(join(oldDir, 'config.json'))

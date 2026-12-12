@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Edge, Pipeline, Drift, ProjectConfig, ProjectSummary, Settings, Snapshot, WatchState } from '../../shared/types'
 import Sidebar, { type View } from './components/Sidebar'
+import PageHeader from './components/PageHeader'
 import type { GroupBy } from './flow/layout'
 import TopBar from './components/TopBar'
 import { GapsView } from './components/ListViews'
@@ -13,11 +14,15 @@ import DetailPanel from './components/DetailPanel'
 import PipelinePanel from './components/PipelinePanel'
 import LinkPanel from './components/LinkPanel'
 import SchemaView from './components/SchemaView'
+import SavedFlowView from './components/SavedFlowView'
+import FlowsPage from './components/FlowsPage'
+import type { SavedFlow } from '../../shared/flows'
 import type { SchemaSummary } from '../../shared/schema'
 import { BUILTIN_GROUPS, builtinGroupOf } from '../../shared/map'
 import SettingsView from './components/SettingsView'
 import ProjectConfigView from './components/ProjectConfigView'
 import NewProject from './components/NewProject'
+import WorkspaceBanner from './components/WorkspaceBanner'
 import UpdateBanner from './components/UpdateBanner'
 
 export default function App(): JSX.Element {
@@ -83,13 +88,20 @@ export default function App(): JSX.Element {
       if (r.snapshot.project === projectId.current) showSnapshot(r)
     })
     // Claude changed the configuration over MCP: show it, as if it had been changed here.
+    // (A different workspace means the active one changed in the main process, as when Claude calls
+    // create_workspace: follow it.)
     const offProject = window.floodlight.onProject((c) => {
-      if (c.id !== projectId.current) return
+      if (c.id !== projectId.current) {
+        hadRead.current = false
+        setFocus(null)
+        void reload()
+        return
+      }
       projectRef.current = c
       setProject(c)
     })
     return () => (offWatch(), offSnap(), offProject())
-  }, [])
+  }, [reload])
 
   const switchProject = async (id: string, then?: View): Promise<void> => {
     await window.floodlight.setActiveProject(id)
@@ -176,6 +188,45 @@ export default function App(): JSX.Element {
   }, [project?.id, snapshot])
   const schemaNodes = useMemo(() => new Set(schemas.map((s) => s.node)), [schemas])
 
+  // Saved flows (Claude saves them with save_flow), the one it showed on the fly (show_flow, not saved),
+  // whether the Saved flows page is up (Map → Saved flows), and the flow open in place of the map.
+  const [flows, setFlows] = useState<SavedFlow[]>([])
+  const [draft, setDraft] = useState<SavedFlow | null>(null)
+  const [flowsPage, setFlowsPage] = useState(false)
+  const [flowOpen, setFlowOpen] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    const load = (): void => {
+      void window.floodlight.getFlows().then((f) => live && setFlows(f))
+      void window.floodlight.getDraftFlow().then((d) => live && setDraft(d))
+    }
+    load()
+    // A flow Claude just showed opens at once (one it saved doesn't take over the screen).
+    const off = window.floodlight.onFlows((id) => {
+      load()
+      if (id === 'draft')
+        void window.floodlight.getDraftFlow().then((d) => {
+          if (!live) return
+          if (d) (setView('map'), setFlowsPage(true), setFlowOpen('draft'))
+          else setFlowOpen((o) => (o === 'draft' ? null : o))
+        })
+    })
+    return () => {
+      live = false
+      off()
+    }
+  }, [project?.id])
+  useEffect(() => (setFlowOpen(null), setFlowsPage(false)), [project?.id])
+  const openFlow = flowOpen === 'draft' ? (draft ?? undefined) : flowOpen ? flows.find((f) => f.id === flowOpen) : undefined
+  const saveDraft = (): void =>
+    void window.floodlight.saveDraftFlow().then((id) => {
+      if (id && flowOpen === 'draft') setFlowOpen(id)
+    })
+  const favorite = (id: string, on: boolean): void => {
+    setFlows((all) => all.map((f) => (f.id === id ? { ...f, favorite: on } : f)))
+    void window.floodlight.favoriteFlow(id, on)
+  }
+
   // Opening a node: its own map, or (a database with no map inside) its schema.
   const openMap = useCallback(
     (id: string | null) => {
@@ -218,11 +269,7 @@ export default function App(): JSX.Element {
   else if (!snapshot)
     body = (
       <main className="main">
-        <header className="topbar">
-          <div className="topbar-title">
-            <h1>Architectural map</h1>
-          </div>
-        </header>
+        <PageHeader title="Architectural map" />
         <div className="welcome muted">{watch.state === 'error' ? watch.error : 'Reading the repo…'}</div>
       </main>
     )
@@ -241,8 +288,30 @@ export default function App(): JSX.Element {
         ) : view === 'gaps' ? (
           <GapsView snapshot={snapshot} onPick={pick} />
         ) : (
-          <div className="workspace">
-            {schemaOpen ? (
+          <div className={`workspace${openFlow || schemaOpen || flowsPage ? ' full' : ''}`}>
+            {/* A flow, the Saved flows page or a schema has its own pane: it takes the whole width. */}
+            {openFlow ? (
+              <SavedFlowView
+                flow={openFlow}
+                snapshot={snapshot}
+                project={project}
+                onClose={() => setFlowOpen(null)}
+                onDeleted={() => setFlowOpen(null)}
+                onFavorite={(on) => favorite(openFlow.id, on)}
+                onSaveDraft={saveDraft}
+                onDiscardDraft={() => void window.floodlight.discardDraftFlow()}
+              />
+            ) : flowsPage ? (
+              <FlowsPage
+                flows={flows}
+                draft={draft}
+                snapshot={snapshot}
+                onOpen={setFlowOpen}
+                onFavorite={favorite}
+                onSaveDraft={saveDraft}
+                onDiscardDraft={() => void window.floodlight.discardDraftFlow()}
+              />
+            ) : schemaOpen ? (
               <SchemaView node={schemaOpen} name={snapshot.surfaces.find((x) => x.id === schemaOpen)?.name ?? schemaOpen} onClose={() => setSchemaOpen(null)} />
             ) : (
             <>
@@ -310,8 +379,9 @@ export default function App(): JSX.Element {
 
   return (
     <div className="app">
-      <Sidebar view={view} onView={setView} projects={projects} activeId={project?.id ?? null} onSwitch={switchProject} mapView={mapView} onMapView={setMapView} />
+      <Sidebar view={view} onView={setView} projects={projects} activeId={project?.id ?? null} onSwitch={switchProject} mapView={mapView} onMapView={(v) => (setMapView(v), setFlowOpen(null), setFlowsPage(false))} flowsPage={flowsPage} flowCount={flows.length + (draft ? 1 : 0)} onFlowsPage={() => (setFlowsPage(true), setFlowOpen(null))} />
       {body}
+      <WorkspaceBanner onChanged={() => void reload()} />
       <UpdateBanner />
     </div>
   )

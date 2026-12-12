@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronRight, Plus, Search, X } from 'lucide-react'
 import type { Edge } from '../../../shared/types'
+import { Chip, PaneBlock } from './pane'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 
 export interface LinkNode {
   id: string
@@ -62,79 +67,83 @@ export default function Links(p: Props): JSX.Element {
     const key = `${e.from}>${e.to}`
     const mine = p.drawn.has(key)
     return (
-      <div key={key} className="link-row">
-        <button type="button" className="link-name" onClick={() => p.onSelect(other)} title="Select it">
+      <div key={key} className="group/l flex items-center gap-1.5 border-b border-[#1e1e1e] py-1.5 last:border-b-0">
+        <button type="button" className="flex min-w-0 flex-1 cursor-pointer items-baseline gap-2 truncate text-left text-[13px] outline-none hover:text-lime focus-visible:text-lime" onClick={() => p.onSelect(other)} title="Select it">
           {name.get(other)}
-          {e.label && <span className="link-label">{e.label}</span>}
+          {e.label && <span className="truncate text-xs text-muted-foreground">{e.label}</span>}
         </button>
-        {p.onDetails && (
-          <button type="button" className="link-more" onClick={() => p.onDetails!(e.from, e.to)} title="The link's details: how, when, what it uses" aria-label={`Details of the link with ${name.get(other)}`}>
-            ›
-          </button>
-        )}
         {mine ? (
           <>
-            <button type="button" className={`link-tag ${e.mocked ? 'mocked' : 'real'}`} onClick={() => p.onMocked(e.from, e.to, !e.mocked)} title="Real or mocked in tests: click to switch">
-              {e.mocked ? 'mocked' : 'real'}
+            <button type="button" className="cursor-pointer" onClick={() => p.onMocked(e.from, e.to, !e.mocked)} title="Real or mocked in tests: click to switch">
+              <Chip tone={e.mocked ? 'mocked' : 'lime'} className="hover:border-[#555]">
+                {e.mocked ? 'mocked' : 'real'}
+              </Chip>
             </button>
-            <button type="button" className="link-x" onClick={() => p.onUnlink(e.from, e.to)} title="Remove the link" aria-label={`Remove the link to ${name.get(other)}`}>
-              ×
-            </button>
+            <Button variant="ghost" size="icon-sm" className="size-6 text-muted-foreground hover:text-destructive" onClick={() => p.onUnlink(e.from, e.to)} title="Remove the link" aria-label={`Remove the link to ${name.get(other)}`}>
+              <X />
+            </Button>
           </>
         ) : (
-          <span className="link-tag auto" title="Floodlight found this from which tests use it. Click the line on the map to hide it.">
-            from tests
-          </span>
+          <Chip title="Floodlight found this from which tests use it. Click the line on the map to hide it.">from tests</Chip>
+        )}
+        {p.onDetails && (
+          <Button variant="ghost" size="icon-sm" className="size-6 text-muted-foreground" onClick={() => p.onDetails!(e.from, e.to)} title="The link's details: how, when, what it uses" aria-label={`Details of the link with ${name.get(other)}`}>
+            <ChevronRight />
+          </Button>
         )}
       </div>
     )
   }
+  const dirLabel = 'mt-1 text-[11px] text-muted-2'
 
   return (
-    <div className="inside links">
-      <div className="inside-head">
-        <h3>Links</h3>
-        <button type="button" className="link-add" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-          {open ? 'Done' : '+ Link to…'}
-        </button>
-      </div>
-
+    <PaneBlock
+      title="Links"
+      meta={
+        <Button variant={open ? 'secondary' : 'ghost'} size="sm" className="-mr-2 h-6 px-2 text-xs" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+          {open ? 'Done' : (<><Plus />Link to…</>)}
+        </Button>
+      }
+    >
       {open && (
-        <div className="link-picker" onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setOpen(false))}>
-          <div className="seg">
-            <button type="button" className={dir === 'uses' ? 'on' : ''} onClick={() => setDir('uses')}>
+        <div className="flex flex-col gap-2 rounded-lg border bg-card p-2.5" onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setOpen(false))}>
+          <ToggleGroup type="single" className="w-full" value={dir} onValueChange={(v) => v && setDir(v as Dir)}>
+            <ToggleGroupItem value="uses" className="flex-1">
               It uses…
-            </button>
-            <button type="button" className={dir === 'usedBy' ? 'on' : ''} onClick={() => setDir('usedBy')}>
+            </ToggleGroupItem>
+            <ToggleGroupItem value="usedBy" className="flex-1">
               It's used by…
-            </button>
+            </ToggleGroupItem>
+          </ToggleGroup>
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input ref={search} className="h-8 pl-8" placeholder="Find a node" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && choices[0] && pick(choices[0].id)} />
           </div>
-          <input ref={search} className="link-search" placeholder="Find a node" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && choices[0] && pick(choices[0].id)} />
-          <div className="link-choices">
+          <div className="flex max-h-60 flex-col overflow-auto">
             {choices.slice(0, 40).map((n) => (
-              <button key={n.id} type="button" className="link-choice" onClick={() => pick(n.id)}>
-                <span>{n.name}</span>
-                <span className="muted">{n.where}</span>
+              <button key={n.id} type="button" className="flex cursor-pointer items-baseline justify-between gap-3 rounded-md px-2 py-1.5 text-left text-[13px] outline-none hover:bg-accent focus-visible:bg-accent" onClick={() => pick(n.id)}>
+                <span className="truncate">{n.name}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{n.where}</span>
               </button>
             ))}
-            {!choices.length && <span className="muted small">Nothing else to link to{needle ? ' by that name' : ''}.</span>}
+            {!choices.length && <span className="px-2 py-1.5 text-xs text-muted-foreground">Nothing else to link to{needle ? ' by that name' : ''}.</span>}
           </div>
         </div>
       )}
 
       {uses.length > 0 && (
-        <>
-          <span className="link-dir">Uses</span>
+        <div className="flex flex-col">
+          <span className={dirLabel}>Uses</span>
           {uses.map((e) => row(e, e.to))}
-        </>
+        </div>
       )}
       {usedBy.length > 0 && (
-        <>
-          <span className="link-dir">Used by</span>
+        <div className="flex flex-col">
+          <span className={dirLabel}>Used by</span>
           {usedBy.map((e) => row(e, e.from))}
-        </>
+        </div>
       )}
-      {!uses.length && !usedBy.length && !open && <span className="muted small">Not linked to anything yet. Link it to the nodes it uses, and the map draws the lines.</span>}
-    </div>
+      {!uses.length && !usedBy.length && !open && <span className="text-xs text-muted-foreground">Not linked to anything yet. Link it to the nodes it uses, and the map draws the lines.</span>}
+    </PaneBlock>
   )
 }

@@ -3,6 +3,7 @@ import { LINK_KINDS, timingOf, LAYERS, TECH_SERVICES, TECH_TYPES, categoryOf, to
 import { BUILTIN_GROUPS, builtinGroupOf, targetOf } from '../shared/map'
 import { parseRoutes } from '../shared/openapi'
 import { applyGroups, checkSchema, mergeSchema, summaryOf, type NodeSchema } from '../shared/schema'
+import { checkFlow, slug, summaryOfFlow, type SavedFlow } from '../shared/flows'
 
 // The map's groups and nodes as tools for Claude (see mcpServer.ts). A node is a section of the project
 // configuration; a group is one of Floodlight's (from a node's layer) or one the person added (layout.json).
@@ -16,6 +17,11 @@ export interface MapOps {
   saveLayout(l: MapLayout): void
   getSchema(node: string): NodeSchema | null // a node's schema (see shared/schema.ts)
   saveSchema(node: string, schema: NodeSchema | null): void // null: remove it
+  flows(): SavedFlow[] // the saved flows (see shared/flows.ts)
+  saveFlow(flow: SavedFlow): void
+  draft(): SavedFlow | null // the flow shown on the fly, not saved
+  showFlow(flow: SavedFlow): void // shows it in the window at once, without saving it
+  deleteFlow(id: string): boolean
 }
 
 type Args = Record<string, unknown>
@@ -72,7 +78,11 @@ export const MAP_TOOLS = [
         ...TECH_PROPS,
         blurb: { type: 'string', description: 'One line shown when it is selected.' },
         paths: { type: 'array', items: { type: 'string' }, description: 'Repo folders whose test files count toward it, e.g. apps/billing.' },
-        imports: { type: 'array', items: { type: 'string' }, description: 'Modules whose importing test files count toward it, e.g. @aws-sdk/client-s3.' }
+        imports: { type: 'array', items: { type: 'string' }, description: 'Modules whose importing test files count toward it, e.g. @aws-sdk/client-s3.' },
+        repo: { type: 'string', description: "The workspace repo it's in (get_settings for the ids). Default: the first repo." },
+        on_map: { type: 'boolean', description: 'false: a part inside another node (shown inside its parent, found by its folders), not on the map itself. Default true.' },
+        basis: { type: 'string', enum: ['code', 'inferred'], description: 'code: the code shows it directly; inferred: your reasoned guess (config, names, docs).' },
+        evidence: { type: 'array', items: { type: 'string' }, description: 'The files that show it, repo-relative.' },
       },
       required: ['name']
     }
@@ -89,15 +99,18 @@ export const MAP_TOOLS = [
         ...TECH_PROPS,
         blurb: { type: 'string' },
         paths: { type: 'array', items: { type: 'string' } },
-        imports: { type: 'array', items: { type: 'string' } }
+        imports: { type: 'array', items: { type: 'string' } },
+        on_map: { type: 'boolean', description: 'false: show it inside its parent instead of on the map.' },
+        basis: { type: 'string', enum: ['code', 'inferred'], description: 'code: the code shows it directly; inferred: your reasoned guess (config, names, docs).' },
+        evidence: { type: 'array', items: { type: 'string' }, description: 'The files that show it, repo-relative.' },
       },
       required: ['id']
     }
   },
   {
     name: 'remove_node',
-    description: 'Take a node off the map. One added by hand with no folders or imports is deleted; any other is turned off (it can be turned back on in Project configuration).',
-    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
+    description: 'Take a node off the map: it is turned off (it can be turned back on), or deleted with delete: true when it is gone from the code. One added by hand with no folders or imports is deleted.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' }, delete: { type: 'boolean', description: "true: it's gone from the code (a refresh): delete it from the repo's structure, not only take it off the map." } }, required: ['id'] }
   },
   {
     name: 'create_group',
@@ -129,7 +142,9 @@ export const MAP_TOOLS = [
         spec: { type: ['string', 'null'], description: 'For an api or webhook link: the routes it calls, as OpenAPI-style YAML. A paths: map of path → method → { summary, parameters, requestBody, responses }, e.g. "paths:\n  /v1/track:\n    post:\n      summary: Record an event". Only the routes this link uses, not the whole API. Replaces the spec.' },
         endpoints: { type: ['array', 'null'], items: { type: 'string' }, description: 'For other links: what it uses, e.g. events, queues, tables or buckets. Replaces the list.' },
         schedule: { type: ['string', 'null'], description: 'For batch work: when it runs, e.g. "every 5 minutes" or "cron(0 2 * * ? *)".' },
-        notes: { type: ['string', 'null'], description: 'Anything else worth knowing about the link.' }
+        notes: { type: ['string', 'null'], description: 'Anything else worth knowing about the link.' },
+        basis: { type: 'string', enum: ['code', 'inferred'], description: 'code: the code shows it directly; inferred: your reasoned guess (config, names, docs).' },
+        evidence: { type: 'array', items: { type: 'string' }, description: 'The files that show it, repo-relative.' },
       },
       required: ['from', 'to']
     }
@@ -173,6 +188,85 @@ export const MAP_TOOLS = [
       properties: { id: { type: 'string' }, groups: { type: 'object', additionalProperties: { type: 'array', items: { type: 'string' } }, description: '{ "Billing": ["plans", "invoices"], "Content/Pages": ["pages", "blocks"] }' } },
       required: ['id', 'groups']
     }
+  },
+  {
+    name: 'save_flow',
+    description: [
+      'Save a flow: one question about the platform ("How is data ingested?", "What happens when a form is submitted?") answered as the steps across the map, in order. Floodlight lists it under Map and draws it as a diagram of only those nodes, with numbered steps to walk through.',
+      'Build it from what is really there: get_map for the nodes and lines, get_node for a node\'s details and the nodes inside it (their ids work here too, to show a flow at a finer grain), and the code for what each step does. Every from and to must be a node id Floodlight knows; unknown ids are refused. A step between nodes the map has no line for is kept but marked as not on the map: add the line with link_nodes if it is real.',
+      'Each step is one hop: { from, to, label (a few words, shown on the line), detail? (what happens), data? (what moves), kind? (api, webhook, event, queue, stream, database, storage, job, sdk), timing? (realtime, async, batch), source? (the file that shows it) }. notes gives a node its part in this flow: { "<node id>": "Validates and enriches each event." }. summary answers the question in a sentence or two.',
+      'To edit a saved flow, read it with get_flows { id }, change it and save it with the same id (or, without an id, the same title): it replaces the old one and stays a favorite if it was one. Keep a flow to one question and roughly 3 to 15 steps; split a bigger story into several flows.',
+      'To show a flow without keeping it (a quick answer, or a draft to look at first), use show_flow instead.'
+    ].join('\n'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Optional: a short id, to replace a flow saved before. Defaults to a slug of the title.' },
+        title: { type: 'string', description: 'The question it answers, e.g. "How data is ingested".' },
+        summary: { type: 'string' },
+        steps: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              from: { type: 'string' },
+              to: { type: 'string' },
+              label: { type: 'string' },
+              detail: { type: 'string' },
+              data: { type: 'string' },
+              kind: { type: 'string' },
+              timing: { type: 'string', enum: ['realtime', 'async', 'batch'] },
+              source: { type: 'string' }
+            },
+            required: ['from', 'to', 'label']
+          }
+        },
+        notes: { type: 'object', additionalProperties: { type: 'string' } },
+        favorite: { type: 'boolean', description: 'Star it on the Saved flows page (the person usually does this).' }
+      },
+      required: ['title', 'steps']
+    }
+  },
+  {
+    name: 'show_flow',
+    description:
+      'Show a flow in the Floodlight window at once, without saving it: same shape and checks as save_flow (real node ids only). It opens marked as not saved, and the person can save or discard it; save_flow saves it too. Use it to answer a question on the fly, or to show a draft before saving. Showing another replaces it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'The question it answers, e.g. "How data is ingested".' },
+        summary: { type: 'string' },
+        steps: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              from: { type: 'string' },
+              to: { type: 'string' },
+              label: { type: 'string' },
+              detail: { type: 'string' },
+              data: { type: 'string' },
+              kind: { type: 'string' },
+              timing: { type: 'string', enum: ['realtime', 'async', 'batch'] },
+              source: { type: 'string' }
+            },
+            required: ['from', 'to', 'label']
+          }
+        },
+        notes: { type: 'object', additionalProperties: { type: 'string' } }
+      },
+      required: ['title', 'steps']
+    }
+  },
+  {
+    name: 'get_flows',
+    description: 'The saved flows (id, title, steps and nodes, whether starred) and the one shown on the fly, if any. Pass an id for one flow in full, to read or edit it ("draft" for the one shown on the fly).',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' } } }
+  },
+  {
+    name: 'delete_flow',
+    description: 'Delete a saved flow.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
   },
   {
     name: 'get_node_schema',
@@ -260,7 +354,9 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       category: categoryOf(c),
       tests: s ? total(s.tests) : 0,
       filesTestedPct: pct(s?.coverage),
-      ...(c.source === 'user' ? { addedByHand: true } : {})
+      ...(project.repos.length > 1 && c.repo ? { repo: c.repo } : {}),
+      ...(c.enabled ? {} : { onMap: false }),
+      ...(c.basis === 'hand' || (c.source === 'user' && !c.basis) ? { addedByHand: true } : c.basis ? { basis: c.basis } : {})
     }
   }
   const find = (id: string): SectionConfig => {
@@ -270,6 +366,12 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
   }
   const groupCheck = (id: string): void => {
     if (!targetOf(id) || (!BUILTIN_GROUPS.some((g) => g.id === id) && !custom.has(id) && !LAYERS.some((l) => l.id === id))) throw new Error(`No group "${id}". Use get_map for the ids.`)
+  }
+  // Read from code or inferred, and the files that show it: given, else as it was.
+  const provenance = (prev: { basis?: SectionConfig['basis']; evidence?: string[] } | undefined): { basis?: SectionConfig['basis']; evidence?: string[] } => {
+    const basis = a.basis === 'code' || a.basis === 'inferred' ? a.basis : prev?.basis
+    const evidence = has(a, 'evidence') ? list(a.evidence) : prev?.evidence
+    return { ...(basis ? { basis } : {}), ...(evidence?.length ? { evidence } : {}) }
   }
   const techOf = (prev: Tech | undefined): Tech | undefined => {
     if (!has(a, 'type') && !has(a, 'stack')) return prev
@@ -362,7 +464,9 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       if (!label) throw new Error('Give the node a name.')
       const tech = techOf(undefined)
       const id = freeId(`s-${slug(label)}`, new Set(project.sections.map((x) => x.id)))
-      let c: SectionConfig = { id, name: label, layer: 'internal', enabled: true, source: 'user', ...(tech ? { tech } : {}), ...(str(a.blurb) ? { blurb: str(a.blurb) } : {}), ...(roleOf() ? { role: roleOf() } : {}), ...(categoryArg() ? { category: categoryArg() } : {}) }
+      const repo = str(a.repo)
+      if (repo && !project.repos.some((r) => r.id === repo)) throw new Error(`No repo "${repo}". Repos: ${project.repos.map((r) => r.id).join(', ')}.`)
+      let c: SectionConfig = { id, name: label, layer: 'internal', enabled: a.on_map !== false, source: 'user', ...(repo ? { repo } : {}), ...provenance(undefined), ...(tech ? { tech } : {}), ...(str(a.blurb) ? { blurb: str(a.blurb) } : {}), ...(roleOf() ? { role: roleOf() } : {}), ...(categoryArg() ? { category: categoryArg() } : {}) }
       if (list(a.paths)?.length) c.paths = list(a.paths)
       if (list(a.imports)?.length) c.imports = list(a.imports)
       const placed = place(c, str(a.group) || 'internal', layout)
@@ -381,6 +485,8 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       if (has(a, 'category')) c.category = categoryArg()
       if (has(a, 'paths')) c.paths = list(a.paths)?.length ? list(a.paths) : undefined
       if (has(a, 'imports')) c.imports = list(a.imports)?.length ? list(a.imports) : undefined
+      if (has(a, 'on_map')) c.enabled = a.on_map !== false
+      c = { ...c, ...provenance(c) }
       let l = layout
       if (str(a.group)) ({ c, l } = place(c, str(a.group), layout))
       save(project.sections.map((x) => (x.id === c.id ? c : x)))
@@ -390,7 +496,8 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
     }
     case 'remove_node': {
       const c = find(str(a.id))
-      const drop = c.source === 'user' && !c.paths?.length && !c.imports?.length
+      // delete: gone from the code (a refresh), so out of the structure; else only off the map.
+      const drop = a.delete === true || (c.source === 'user' && !c.paths?.length && !c.imports?.length)
       const r = ops.saveProject({
         ...project,
         sections: project.sections.flatMap((x) => (x.id !== c.id ? [x] : drop ? [] : [{ ...x, enabled: false }])),
@@ -419,6 +526,42 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       const items: { group?: string }[] = r.schema.kind === 'relational' ? r.schema.tables : r.schema.collections
       return { moved: r.moved, ...(r.unknown.length ? { notInSchema: r.unknown } : {}), ungrouped: items.filter((t) => !t.group).length, groups: [...new Set(items.flatMap((t) => (t.group ? [t.group] : [])))].sort() }
     }
+    case 'save_flow': {
+      const lines = new Set([...(snap?.edges ?? []), ...(project.edges ?? [])].map((e) => `${e.from}>${e.to}`))
+      const nodes = new Map<string, string>([...counted.values()].map((s) => [s.id, s.name]))
+      for (const c of onMap) nodes.set(c.id, c.name)
+      const title = str(a.title)
+      const all = ops.flows()
+      const old = all.find((f) => f.id === (str(a.id) ? slug(str(a.id)) : '')) ?? (str(a.id) ? undefined : all.find((f) => f.title.toLowerCase() === title.toLowerCase()))
+      const r = checkFlow(a, { nodes, lines }, Date.now(), old)
+      if (!r.flow) throw new Error(`The flow can't be saved: ${r.errors.slice(0, 10).join(' ')}${r.errors.length > 10 ? ` (and ${r.errors.length - 10} more)` : ''}`)
+      ops.saveFlow(r.flow)
+      return { saved: summaryOfFlow(r.flow), replaced: !!old, ...(r.warnings.length ? { warnings: r.warnings } : {}) }
+    }
+    case 'show_flow': {
+      const lines = new Set([...(snap?.edges ?? []), ...(project.edges ?? [])].map((e) => `${e.from}>${e.to}`))
+      const nodes = new Map<string, string>([...counted.values()].map((s) => [s.id, s.name]))
+      for (const c of onMap) nodes.set(c.id, c.name)
+      const r = checkFlow({ ...a, id: 'draft', favorite: false }, { nodes, lines })
+      if (!r.flow) throw new Error(`The flow can't be shown: ${r.errors.slice(0, 10).join(' ')}${r.errors.length > 10 ? ` (and ${r.errors.length - 10} more)` : ''}`)
+      ops.showFlow({ ...r.flow, draft: true })
+      return { shown: summaryOfFlow(r.flow), saved: false, note: 'Open in the window, not saved: the person can save or discard it, or save_flow saves it.', ...(r.warnings.length ? { warnings: r.warnings } : {}) }
+    }
+    case 'get_flows': {
+      const all = ops.flows()
+      const draft = ops.draft()
+      if (str(a.id)) {
+        if (str(a.id) === 'draft' && draft) return draft
+        const f = all.find((x) => x.id === str(a.id))
+        if (!f) throw new Error(`No flow "${str(a.id)}". Flows: ${all.map((x) => x.id).join(', ') || 'none yet'}.`)
+        return f
+      }
+      return { flows: all.map(summaryOfFlow), ...(draft ? { shownNotSaved: summaryOfFlow(draft) } : {}) }
+    }
+    case 'delete_flow': {
+      if (!ops.deleteFlow(str(a.id))) throw new Error(`No flow "${str(a.id)}".`)
+      return { deleted: str(a.id) }
+    }
     case 'get_node_schema': {
       const c = find(str(a.id))
       return ops.getSchema(c.id) ?? { none: `${c.name} has no schema yet (set_node_schema gives it one).` }
@@ -438,7 +581,8 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
         ...(had ?? { from: from.id, to: to.id, ...(auto?.label ? { label: auto.label } : {}), ...(auto?.mocked ? { mocked: true } : {}) }),
         ...(has(a, 'label') ? { label: str(a.label) || undefined } : {}),
         ...(has(a, 'mocked') ? { mocked: a.mocked === true || undefined } : {}),
-        ...linkDetails(a)
+        ...linkDetails(a),
+        ...provenance(had)
       }
       const r = ops.saveProject({ ...project, edges: had ? project.edges.map((e) => (e === had ? line : e)) : [...project.edges, line] })
       if ('error' in r) throw new Error(r.error)

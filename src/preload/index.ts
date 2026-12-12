@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron'
-import type { Drift, FloodlightApi, MapLayout, ProjectConfig, Snapshot, UpdateState, WatchState } from '../shared/types'
+import type { Drift, FloodlightApi, MapLayout, ProjectConfig, Snapshot, UpdateState, WatchState, WorkspaceState } from '../shared/types'
 
 function listen<T extends unknown[]>(channel: string, cb: (...args: T) => void): () => void {
   const handler = (_e: IpcRendererEvent, ...args: unknown[]): void => cb(...(args as T))
@@ -16,8 +16,6 @@ const api: FloodlightApi = {
   getProject: () => ipcRenderer.invoke('project:get'),
   setActiveProject: (id) => ipcRenderer.invoke('project:setActive', id),
   pickFolder: () => ipcRenderer.invoke('project:pickFolder'),
-  createProject: (input) => ipcRenderer.invoke('project:create', input),
-  detectProject: () => ipcRenderer.invoke('project:detect'),
   saveProject: (config) => ipcRenderer.invoke('project:save', config),
   saveProjectJson: (json) => ipcRenderer.invoke('project:saveJson', json),
   deleteProject: (id) => ipcRenderer.invoke('project:delete', id),
@@ -26,6 +24,27 @@ const api: FloodlightApi = {
   saveLayout: (layout) => ipcRenderer.invoke('layout:save', layout),
   onProject: (cb) => listen<[ProjectConfig]>('project', cb),
   onLayout: (cb) => listen<[MapLayout]>('layout', cb),
+  setApiKey: (key) => ipcRenderer.invoke('settings:setApiKey', key),
+
+  getWorkspaceState: () => ipcRenderer.invoke('workspace:state'),
+  onWorkspace: (cb) => listen<[WorkspaceState | null]>('workspace', cb),
+  getWorkspaceInfo: () => ipcRenderer.invoke('workspace:info'),
+  saveWorkspace: () => ipcRenderer.invoke('workspace:save'),
+  resolveConflict: (take) => ipcRenderer.invoke('workspace:resolve', take),
+  restoreVersion: (version) => ipcRenderer.invoke('workspace:restore', version),
+  pickWorkspaceFile: (kind, name) => ipcRenderer.invoke('workspace:pickFile', kind, name),
+  createWorkspace: (name, file) => ipcRenderer.invoke('workspace:create', name, file),
+  openWorkspace: (file) => ipcRenderer.invoke('workspace:open', file),
+  moveWorkspace: (file) => ipcRenderer.invoke('workspace:move', file),
+  locateWorkspace: (file) => ipcRenderer.invoke('workspace:locate', file),
+  connectRepo: (repo, launch) => ipcRenderer.invoke('repo:connect', repo, launch),
+  updateRepo: (id, patch) => ipcRenderer.invoke('repo:update', id, patch),
+  removeRepo: (id) => ipcRenderer.invoke('repo:remove', id),
+  handoff: (task, repo, launch) => ipcRenderer.invoke('repo:handoff', task, repo, launch),
+  structureHistory: (repo) => ipcRenderer.invoke('structure:history', repo),
+  viewStructure: (repo, sha) => ipcRenderer.invoke('structure:view', repo, sha),
+  openStructurePr: (repo) => ipcRenderer.invoke('structure:openPr', repo),
+  dropPending: (repo) => ipcRenderer.invoke('structure:dropPending', repo),
   getMcpInfo: () => ipcRenderer.invoke('mcp:info'),
   linkClaude: (target, remove) => ipcRenderer.invoke('mcp:link', target, remove),
   openClaudeDesktopConfig: () => ipcRenderer.invoke('mcp:openDesktopConfig'),
@@ -44,7 +63,14 @@ const api: FloodlightApi = {
   getPipelines: () => ipcRenderer.invoke('pipelines:get'),
   getSchemas: () => ipcRenderer.invoke('schema:list'),
   getSchema: (node) => ipcRenderer.invoke('schema:get', node),
-  onSchema: (cb) => listen<[string]>('schema', cb)
+  onSchema: (cb) => listen<[string]>('schema', cb),
+  getFlows: () => ipcRenderer.invoke('flows:list'),
+  deleteFlow: (id) => ipcRenderer.invoke('flows:delete', id),
+  favoriteFlow: (id, on) => ipcRenderer.invoke('flows:favorite', id, on),
+  getDraftFlow: () => ipcRenderer.invoke('flows:draft'),
+  saveDraftFlow: () => ipcRenderer.invoke('flows:saveDraft'),
+  discardDraftFlow: () => ipcRenderer.invoke('flows:discardDraft'),
+  onFlows: (cb) => listen<[string]>('flows', cb)
 }
 
 contextBridge.exposeInMainWorld('floodlight', api)

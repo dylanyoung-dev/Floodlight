@@ -2,6 +2,10 @@ import type { Pipeline, RepoRef } from '../../../shared/types'
 import { PIPELINE_KINDS } from '../flow/ArchView'
 import { PipelineIcon } from '../flow/archNodes'
 import { webUrl } from './TopBar'
+import { ExternalLink } from 'lucide-react'
+import { Chip, Pane, PaneBlock, PaneHead, PaneSub, PaneTitle } from './pane'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 interface Props {
   pipeline: Pipeline
@@ -16,90 +20,105 @@ export default function PipelinePanel({ pipeline: p, repo, names, onPick }: Prop
   const branch = repo?.git.branch
   const open = (url: string): void => void window.floodlight.openExternal(url)
   const touches = p.touches.map((id) => ({ id, name: names.get(id) ?? id })).sort((a, b) => a.name.localeCompare(b.name))
+  const ship = (d: string): 'lime' | undefined => (d.endsWith('preview') ? undefined : 'lime')
   return (
-    <aside className="detail pipeline-panel">
-      <div className="detail-head">
-        <div className="detail-top">
-          <span className="detail-eyebrow">Selected · workflow</span>
-        </div>
-        <h2>
-          <PipelineIcon kind={PIPELINE_KINDS[p.kind]} size={22} /> {p.name}
-        </h2>
-        <div className="tech-chips">
-          <span className={`pl-chip ${p.kind}`}>{PIPELINE_KINDS[p.kind]}</span>
+    <Pane>
+      <PaneHead
+        eyebrow="Selected · workflow"
+        title={
+          <PaneTitle className="flex items-center gap-2">
+            <PipelineIcon kind={PIPELINE_KINDS[p.kind]} size={22} /> {p.name}
+          </PaneTitle>
+        }
+      >
+        <div className="flex flex-wrap gap-1.5">
+          <Chip tone={p.kind === 'deploy' ? 'lime' : p.kind === 'checks' ? 'mocked' : undefined}>{PIPELINE_KINDS[p.kind]}</Chip>
           {p.deploys.map((d) => (
-            <span key={d} className={`pl-chip${d.endsWith('preview') ? '' : ' ship'}`}>
+            <Chip key={d} tone={ship(d)}>
               {d}
-            </span>
+            </Chip>
           ))}
         </div>
-        <span className="detail-sub mono">{p.file}</span>
+        <PaneSub className="font-mono">{p.file}</PaneSub>
         {web && (
-          <div className="pl-links">
-            <button type="button" className="link-btn" onClick={() => open(`${web}/blob/${branch ?? 'HEAD'}/${p.file}`)}>
-              Open the file ↗
-            </button>
-            <button type="button" className="link-btn" onClick={() => open(`${web}/actions/workflows/${p.file.replace(/^.*\//, '')}`)}>
-              Its runs ↗
-            </button>
+          <div className="-ml-2 flex gap-1">
+            <Button variant="ghost" size="sm" className="h-7 text-xs text-lime hover:text-lime" onClick={() => open(`${web}/blob/${branch ?? 'HEAD'}/${p.file}`)}>
+              Open the file
+              <ExternalLink />
+            </Button>
+            <Button variant="ghost" size="sm" className="h-7 text-xs text-lime hover:text-lime" onClick={() => open(`${web}/actions/workflows/${p.file.replace(/^.*\//, '')}`)}>
+              Its runs
+              <ExternalLink />
+            </Button>
           </div>
         )}
-      </div>
+      </PaneHead>
 
-      <section className="pl-section">
-        <h3>Runs on</h3>
-        <ul className="pl-list">{p.triggers.length ? p.triggers.map((t) => <li key={t}>{t}</li>) : <li className="muted">No triggers found</li>}</ul>
-      </section>
+      <PaneBlock title="Runs on">
+        <ul className="flex flex-col gap-1 text-[13px]">
+          {p.triggers.length ? (
+            p.triggers.map((t) => (
+              <li key={t} className="flex items-center gap-2">
+                <span className="size-1 rounded-full bg-muted-2" aria-hidden="true" />
+                {t}
+              </li>
+            ))
+          ) : (
+            <li className="text-muted-foreground">No triggers found</li>
+          )}
+        </ul>
+      </PaneBlock>
 
-      <section className="pl-section">
-        <h3>Jobs</h3>
-        <ol className="pl-jobs">
-          {p.jobs.map((j) => (
-            <li key={j.id}>
-              <b>{j.name}</b>
-              {j.needs.length > 0 && <span className="muted"> after {j.needs.map((n) => p.jobs.find((x) => x.id === n)?.name ?? n).join(', ')}</span>}
-              {j.calls && <span className="muted"> · runs {j.calls.replace(/^.*\//, '')}</span>}
-              {j.deploys.map((d) => (
-                <span key={d} className={`pl-chip small${d.endsWith('preview') ? '' : ' ship'}`}>
-                  {d}
-                </span>
-              ))}
+      <PaneBlock title="Jobs">
+        <ol className="flex flex-col">
+          {p.jobs.map((j, i) => (
+            <li key={j.id} className="relative flex gap-3 pb-3 last:pb-0">
+              <span className="relative flex flex-col items-center">
+                <span className="z-10 flex size-5 shrink-0 items-center justify-center rounded-full border bg-card font-mono text-[10px] text-muted-foreground">{i + 1}</span>
+                {i < p.jobs.length - 1 && <span className="absolute top-5 bottom-[-12px] w-px bg-border" aria-hidden="true" />}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 pt-px text-[13px]">
+                <b className="font-semibold">{j.name}</b>
+                {j.needs.length > 0 && <span className="text-xs text-muted-foreground">after {j.needs.map((n) => p.jobs.find((x) => x.id === n)?.name ?? n).join(', ')}</span>}
+                {j.calls && <span className="text-xs text-muted-foreground">· runs {j.calls.replace(/^.*\//, '')}</span>}
+                {j.deploys.map((d) => (
+                  <Chip key={d} tone={ship(d)} className="h-4 px-1.5 text-[10px]">
+                    {d}
+                  </Chip>
+                ))}
+              </span>
             </li>
           ))}
         </ol>
-      </section>
+      </PaneBlock>
 
-      <section className="pl-section">
-        <h3>
-          Touches <span className="muted">{p.everything ? 'every change' : touches.length}</span>
-        </h3>
+      <PaneBlock title="Touches" meta={p.everything ? 'every change' : touches.length}>
         {p.everything ? (
-          <p className="muted small">It runs on any change in the repo (no paths filter narrows it), so it touches every node.</p>
+          <PaneSub>It runs on any change in the repo (no paths filter narrows it), so it touches every node.</PaneSub>
         ) : touches.length ? (
-          <div className="pl-touches">
+          <div className="flex flex-wrap gap-1.5">
             {touches.map((t) => (
-              <button key={t.id} type="button" className="pl-touch" onClick={() => onPick(t.id)}>
+              <button key={t.id} type="button" className="h-6 cursor-pointer rounded-md border bg-card px-2 text-xs outline-none transition-colors hover:border-lime-dim hover:text-lime focus-visible:ring-[3px] focus-visible:ring-ring/50" onClick={() => onPick(t.id)}>
                 {t.name}
               </button>
             ))}
           </div>
         ) : (
-          <p className="muted small">No node's folder matches what it watches or works in.</p>
+          <PaneSub>No node's folder matches what it watches or works in.</PaneSub>
         )}
-      </section>
+      </PaneBlock>
 
       {p.paths.length > 0 && (
-        <section className="pl-section">
-          <h3>Watches</h3>
-          <ul className="pl-paths mono">
+        <PaneBlock title="Watches">
+          <ul className="overflow-hidden rounded-lg border bg-[#0c0c0c] font-mono text-xs">
             {p.paths.map((x) => (
-              <li key={x} className={x.startsWith('!') ? 'muted' : ''}>
+              <li key={x} className={cn('border-b border-[#1c1c1c] px-3 py-1.5 [overflow-wrap:anywhere] last:border-b-0', x.startsWith('!') && 'text-muted-foreground')}>
                 {x}
               </li>
             ))}
           </ul>
-        </section>
+        </PaneBlock>
       )}
-    </aside>
+    </Pane>
   )
 }

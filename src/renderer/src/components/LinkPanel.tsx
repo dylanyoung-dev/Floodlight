@@ -2,6 +2,12 @@ import { useEffect, useState } from 'react'
 import type { Edge, LinkKind, LinkTiming } from '../../../shared/types'
 import { LINK_KINDS, LINK_TIMINGS, timingOf } from '../../../shared/types'
 import { SPEC_EXAMPLE, parseRoutes } from '../../../shared/openapi'
+import { ArrowLeft, ChevronRight, Sparkles, Trash2 } from 'lucide-react'
+import { Chip, Pane, PaneBlock, PaneHead, PaneNote, PaneSub, PaneTitle, Pills, Prop, Props as PropList } from './pane'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
 
 interface Props {
   links: Edge[] // the links picked: one, or every link a line between two groups stands for
@@ -25,25 +31,24 @@ export default function LinkPanel({ links, names, drawn, onSelectNode, onChange,
 
   if (!open)
     return (
-      <aside className="detail link-panel">
-        <div className="detail-head">
-          <span className="detail-eyebrow">Selected · {links.length} links</span>
-          <h2>
-            {commonName(links.map((e) => e.from), name)} → {commonName(links.map((e) => e.to), name)}
-          </h2>
-          <span className="detail-sub">The line between them stands for these. Pick one to see and describe it.</span>
-        </div>
-        <div className="lp-list">
+      <Pane>
+        <PaneHead eyebrow={`Selected · ${links.length} links`} title={<PaneTitle>{commonName(links.map((e) => e.from), name)} → {commonName(links.map((e) => e.to), name)}</PaneTitle>}>
+          <PaneSub>The line between them stands for these. Pick one to see and describe it.</PaneSub>
+        </PaneHead>
+        <div className="overflow-hidden rounded-lg border bg-card">
           {links.map((e) => (
-            <button key={key(e)} type="button" className="lp-row" onClick={() => setOne(key(e))}>
-              <span>
-                <b>{name(e.from)}</b> → <b>{name(e.to)}</b>
+            <button key={key(e)} type="button" className="group flex w-full cursor-pointer items-center gap-3 border-b px-3.5 py-2.5 text-left outline-none last:border-b-0 hover:bg-accent focus-visible:bg-accent" onClick={() => setOne(key(e))}>
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate text-[13px]">
+                  <b className="font-semibold">{name(e.from)}</b> <span className="text-muted-foreground">→</span> <b className="font-semibold">{name(e.to)}</b>
+                </span>
+                <span className="truncate text-xs text-muted-foreground">{summary(e) || 'not described yet'}</span>
               </span>
-              <span className="muted small">{summary(e) || 'not described yet'}</span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground group-hover:text-lime" />
             </button>
           ))}
         </div>
-      </aside>
+      </Pane>
     )
 
   const e = open
@@ -51,116 +56,115 @@ export default function LinkPanel({ links, names, drawn, onSelectNode, onChange,
   const kind = LINK_KINDS.find((k) => k.id === e.kind)
   const t = timingOf(e)
   const set = (patch: Partial<Edge>): void => onChange(e.from, e.to, patch)
+  const end = (id: string): JSX.Element => (
+    <button type="button" className="cursor-pointer text-left outline-none hover:text-lime focus-visible:text-lime" onClick={() => onSelectNode(id)} title="Select it">
+      {name(id)}
+    </button>
+  )
   return (
-    <aside className="detail link-panel">
-      <div className="detail-head">
-        <div className="detail-top">
-          <span className="detail-eyebrow">Selected · link</span>
-          {links.length > 1 && (
-            <button type="button" className="link-btn" onClick={() => setOne(null)}>
-              ← All {links.length} links
-            </button>
-          )}
-        </div>
-        <h2 className="lp-ends">
-          <button type="button" onClick={() => onSelectNode(e.from)} title="Select it">
-            {name(e.from)}
-          </button>
-          <span className="muted">→</span>
-          <button type="button" onClick={() => onSelectNode(e.to)} title="Select it">
-            {name(e.to)}
-          </button>
-        </h2>
-        <div className="tech-chips">
-          {kind && <span className="pl-chip ship">{kind.label}</span>}
-          {t.timing && (
-            <span className="pl-chip" title={t.implied ? `From its kind (${kind?.label})` : undefined}>
-              {LINK_TIMINGS.find((x) => x.id === t.timing)?.label}
-            </span>
-          )}
-          <span className={`pl-chip ${e.mocked ? 'checks' : ''}`}>{e.mocked ? 'mocked in tests' : 'real in tests'}</span>
-          {!mine && <span className="pl-chip">found from tests</span>}
+    <Pane>
+      <PaneHead
+        eyebrow="Selected · link"
+        action={
+          links.length > 1 && (
+            <Button variant="ghost" size="sm" className="-mr-2 h-7 text-xs text-muted-foreground" onClick={() => setOne(null)}>
+              <ArrowLeft />
+              All {links.length} links
+            </Button>
+          )
+        }
+        title={
+          <PaneTitle className="flex flex-wrap items-baseline gap-x-2">
+            {end(e.from)}
+            <span className="text-muted-foreground">→</span>
+            {end(e.to)}
+          </PaneTitle>
+        }
+      >
+        <div className="flex flex-wrap gap-1.5">
+          {kind && <Chip tone="lime">{kind.label}</Chip>}
+          {t.timing && <Chip title={t.implied ? `From its kind (${kind?.label})` : undefined}>{LINK_TIMINGS.find((x) => x.id === t.timing)?.label}</Chip>}
+          <Chip tone={e.mocked ? 'mocked' : undefined}>{e.mocked ? 'mocked in tests' : 'real in tests'}</Chip>
+          {!mine && <Chip>found from tests</Chip>}
         </div>
         {!mine && (
-          <span className="detail-sub">
+          <PaneSub>
             Floodlight drew this from the tests ({e.real ?? 0} files use it for real, {e.mockedFiles ?? 0} mock it). Describing it makes it a link of yours.
-          </span>
+          </PaneSub>
         )}
-      </div>
+      </PaneHead>
 
-      <div className="props">
-        <div className="prop-row">
-          <span className="prop-label">Label</span>
+      <PropList>
+        <Prop label="Label">
           <TextField value={e.label ?? ''} placeholder="Shown on the line" onDone={(v) => set({ label: v || undefined })} />
-        </div>
-        <div className="prop-row stacked">
-          <span className="prop-label">How</span>
-          <div className="seg-pick" role="radiogroup" aria-label="How it reaches it">
-            {LINK_KINDS.map((k) => (
-              <button key={k.id} type="button" role="radio" aria-checked={e.kind === k.id} className={e.kind === k.id ? 'on' : ''} onClick={() => set({ kind: e.kind === k.id ? undefined : (k.id as LinkKind) })} title="Click again to clear">
-                {k.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="prop-row stacked">
-          <span className="prop-label">When {t.implied && t.timing ? <span className="lp-implied">· {LINK_TIMINGS.find((x) => x.id === t.timing)?.label.toLowerCase()}, from its kind</span> : null}</span>
-          <div className="seg-pick" role="radiogroup" aria-label="When">
-            {LINK_TIMINGS.map((x) => (
-              <button key={x.id} type="button" role="radio" aria-checked={e.timing === x.id} className={e.timing === x.id ? 'on' : t.implied && t.timing === x.id ? 'implied' : ''} title={`${x.hint}. Click again to clear.`} onClick={() => set({ timing: e.timing === x.id ? undefined : (x.id as LinkTiming) })}>
-                {x.label}
-              </button>
-            ))}
-          </div>
-        </div>
+        </Prop>
+        <Prop label="How" stacked>
+          <Pills label="How it reaches it" options={LINK_KINDS.map((k) => ({ id: k.id as LinkKind, label: k.label, hint: 'Click again to clear' }))} value={e.kind} onPick={(id) => set({ kind: e.kind === id ? undefined : id })} />
+        </Prop>
+        <Prop
+          label={
+            <>
+              When {t.implied && t.timing ? <span className="tracking-normal normal-case">· {LINK_TIMINGS.find((x) => x.id === t.timing)?.label.toLowerCase()}, from its kind</span> : null}
+            </>
+          }
+          stacked
+        >
+          <Pills
+            label="When"
+            options={LINK_TIMINGS.map((x) => ({ id: x.id as LinkTiming, label: x.label, hint: `${x.hint}. Click again to clear.` }))}
+            value={e.timing}
+            implied={t.implied ? t.timing : undefined}
+            onPick={(id) => set({ timing: e.timing === id ? undefined : id })}
+          />
+        </Prop>
         {t.timing === 'batch' && (
-          <div className="prop-row">
-            <span className="prop-label">Schedule</span>
+          <Prop label="Schedule">
             <TextField value={e.schedule ?? ''} placeholder="every 5 minutes, cron(0 2 * * ? *)…" onDone={(v) => set({ schedule: v || undefined })} />
-          </div>
+          </Prop>
         )}
         {kind?.spec ? (
           <SpecField label={kind.endpoints ?? 'Routes'} value={e.spec ?? ''} onDone={(v) => set({ spec: v || undefined })} />
         ) : (
-        <div className="prop-row stacked">
-          <span className="prop-label">{kind?.endpoints ?? 'What it uses'}</span>
-          <TextField
-            multiline
-            value={(e.endpoints ?? []).join('\n')}
-            placeholder={`One per line, e.g. ${kind?.example ?? 'POST /v1/track'}`}
-            onDone={(v) => {
-              const list = v.split('\n').map((x) => x.trim()).filter(Boolean)
-              set({ endpoints: list.length ? list : undefined })
-            }}
-          />
-        </div>
+          <Prop label={kind?.endpoints ?? 'What it uses'} stacked>
+            <TextField
+              multiline
+              value={(e.endpoints ?? []).join('\n')}
+              placeholder={`One per line, e.g. ${kind?.example ?? 'POST /v1/track'}`}
+              onDone={(v) => {
+                const list = v.split('\n').map((x) => x.trim()).filter(Boolean)
+                set({ endpoints: list.length ? list : undefined })
+              }}
+            />
+          </Prop>
         )}
-        <div className="prop-row stacked">
-          <span className="prop-label">Notes</span>
+        <Prop label="Notes" stacked>
           <TextField multiline value={e.notes ?? ''} placeholder="Anything else worth knowing" onDone={(v) => set({ notes: v || undefined })} />
-        </div>
-      </div>
+        </Prop>
+      </PropList>
 
       {!kind?.spec && (e.endpoints?.length ?? 0) > 0 && (
-        <section className="pl-section">
-          <h3>
-            {kind?.endpoints ?? 'Uses'} <span className="muted">{e.endpoints!.length}</span>
-          </h3>
-          <ul className="pl-paths mono">
+        <PaneBlock title={kind?.endpoints ?? 'Uses'} meta={e.endpoints!.length}>
+          <ul className="overflow-hidden rounded-lg border bg-[#0c0c0c] font-mono text-xs">
             {e.endpoints!.map((x) => (
-              <li key={x}>{x}</li>
+              <li key={x} className="border-b border-[#1c1c1c] px-3 py-1.5 [overflow-wrap:anywhere] last:border-b-0">
+                {x}
+              </li>
             ))}
           </ul>
-        </section>
+        </PaneBlock>
       )}
 
-      <p className="muted small">Claude can fill these in from the code over MCP: ask it to describe the links (link_nodes takes kind, timing, spec, endpoints, schedule and notes).</p>
+      <PaneNote>
+        <Sparkles className="mr-1.5 inline size-3.5 align-[-2px] text-lime" />
+        Claude can fill these in from the code over MCP: ask it to describe the links (link_nodes takes kind, timing, spec, endpoints, schedule and notes).
+      </PaneNote>
       {mine && (
-        <button type="button" className="btn danger-btn" onClick={() => onUnlink(e.from, e.to)}>
+        <Button variant="outline" className="self-start text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => onUnlink(e.from, e.to)}>
+          <Trash2 />
           Remove the link
-        </button>
+        </Button>
       )}
-    </aside>
+    </Pane>
   )
 }
 
@@ -174,12 +178,16 @@ function SpecField({ label, value, onDone }: { label: string; value: string; onD
     if (!parsed.error && text.trimEnd() !== value.trimEnd()) onDone(text.trimEnd())
   }
   return (
-    <div className="prop-row stacked">
-      <span className="prop-label">
-        {label} <span className="lp-implied">· OpenAPI paths, in YAML</span>
-      </span>
-      <textarea
-        className="input lp-text lp-spec"
+    <Prop
+      stacked
+      label={
+        <>
+          {label} <span className="tracking-normal normal-case">· OpenAPI paths, in YAML</span>
+        </>
+      }
+    >
+      <Textarea
+        className={cn('field-sizing-fixed font-mono text-xs leading-relaxed', parsed.error && 'border-destructive/60')}
         spellCheck={false}
         rows={Math.max(6, Math.min(18, text.split('\n').length + 1))}
         value={text}
@@ -198,17 +206,17 @@ function SpecField({ label, value, onDone }: { label: string; value: string; onD
         }}
       />
       {parsed.error ? (
-        <span className="lp-error">{parsed.error}</span>
+        <span className="text-xs text-destructive">{parsed.error}</span>
       ) : (
         parsed.routes.length > 0 && (
-          <div className="lp-routes">
+          <div className="flex flex-col overflow-hidden rounded-lg border bg-[#0c0c0c]">
             {parsed.routes.map((r, i) => (
-              <div key={i} className="lp-route">
-                <span className={`lp-method m-${r.method.toLowerCase()}`}>{r.method}</span>
-                <span className="mono">{r.path}</span>
-                {r.summary && <span className="muted small">{r.summary}</span>}
+              <div key={i} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-[#1c1c1c] px-2.5 py-1.5 last:border-b-0">
+                <span className={cn('min-w-12 rounded-[5px] px-1.5 py-px text-center text-[10.5px] font-bold tracking-wide', METHOD[r.method.toLowerCase()] ?? 'bg-[#1c1c1c] text-muted-foreground')}>{r.method}</span>
+                <span className="font-mono text-xs">{r.path}</span>
+                {r.summary && <span className="text-xs text-muted-foreground">{r.summary}</span>}
                 {(r.params || r.body || r.responses) && (
-                  <span className="lp-route-meta">
+                  <span className="w-full pl-14 font-mono text-[11px] text-muted-2">
                     {[r.params && `params: ${r.params.join(', ')}`, r.body && 'body', r.responses && `→ ${r.responses.join(', ')}`].filter(Boolean).join(' · ')}
                   </span>
                 )}
@@ -217,8 +225,16 @@ function SpecField({ label, value, onDone }: { label: string; value: string; onD
           </div>
         )
       )}
-    </div>
+    </Prop>
   )
+}
+
+const METHOD: Record<string, string> = {
+  get: 'bg-[#13233a] text-[#8ab4ff]',
+  post: 'bg-[#1d2a0c] text-lime',
+  put: 'bg-[#2e2410] text-[#f2b950]',
+  patch: 'bg-[#2e2410] text-[#f2b950]',
+  delete: 'bg-[#33150f] text-[#ff7a6b]'
 }
 
 // A text box that saves when you leave it (or press Enter, on one line).
@@ -229,9 +245,9 @@ function TextField({ value, placeholder, onDone, multiline }: { value: string; p
     if (text.trim() !== value.trim()) onDone(text.trim())
   }
   return multiline ? (
-    <textarea className="input lp-text" rows={Math.max(2, Math.min(8, text.split('\n').length + 1))} value={text} placeholder={placeholder} onChange={(ev) => setText(ev.target.value)} onBlur={done} onKeyDown={(ev) => ev.stopPropagation()} />
+    <Textarea className="field-sizing-fixed text-xs" rows={Math.max(2, Math.min(8, text.split('\n').length + 1))} value={text} placeholder={placeholder} onChange={(ev) => setText(ev.target.value)} onBlur={done} onKeyDown={(ev) => ev.stopPropagation()} />
   ) : (
-    <input className="input lp-text" value={text} placeholder={placeholder} onChange={(ev) => setText(ev.target.value)} onBlur={done} onKeyDown={(ev) => (ev.stopPropagation(), ev.key === 'Enter' && (ev.currentTarget as HTMLInputElement).blur())} />
+    <Input className="text-xs" value={text} placeholder={placeholder} onChange={(ev) => setText(ev.target.value)} onBlur={done} onKeyDown={(ev) => (ev.stopPropagation(), ev.key === 'Enter' && (ev.currentTarget as HTMLInputElement).blur())} />
   )
 }
 

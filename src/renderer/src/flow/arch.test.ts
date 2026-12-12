@@ -38,6 +38,13 @@ describe('flow view', () => {
     expect(p.rep.get('app')).toBe('app')
   })
 
+  it('lays out an entry point that something points at (a test suite, say) instead of failing', async () => {
+    const roles = new Map<string, NodeRole>([['app', 'entry'], ['pg', 'end']])
+    const more = [...links, { from: 'e2e', to: 'app' }, { from: 'pg', to: 'lib' }]
+    const { items } = await place(plan([...nodes, s('e2e', 'Test suite')], more, 'none', new Set()), roles, 'RIGHT')
+    expect(items.map((i) => i.id)).toContain('app')
+  })
+
   it('lays it out with ELK: entry points first, lines starting and ending on node edges', async () => {
     const roles = new Map<string, NodeRole>([['pg', 'end']])
     const { items, lines } = await place(plan(nodes, links, 'platform', new Set(['AWS'])), roles, 'RIGHT')

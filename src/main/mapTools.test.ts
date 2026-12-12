@@ -1,10 +1,11 @@
+import type { SavedFlow } from '../shared/flows'
 import type { NodeSchema } from '../shared/schema'
 import { describe, expect, it } from 'vitest'
 import type { MapLayout, ProjectConfig, Snapshot } from '../shared/types'
 import { emptyLayout } from '../shared/types'
 import { linkOut, callMapTool, type MapOps } from './mapTools'
 
-function setup(): { ops: MapOps; state: { project: ProjectConfig; layout: MapLayout; schemas: Record<string, NodeSchema> } } {
+function setup(): { ops: MapOps; state: { project: ProjectConfig; layout: MapLayout; schemas: Record<string, NodeSchema>; flows: SavedFlow[]; draft: SavedFlow | null } } {
   const state = {
     project: {
       version: 2,
@@ -22,7 +23,9 @@ function setup(): { ops: MapOps; state: { project: ProjectConfig; layout: MapLay
       createdAt: 0
     } as ProjectConfig,
     layout: emptyLayout(),
-    schemas: {} as Record<string, NodeSchema>
+    schemas: {} as Record<string, NodeSchema>,
+    flows: [] as SavedFlow[],
+    draft: null as SavedFlow | null
   }
   const snap: Snapshot = { project: 'p', repo: 'P', repoPath: '/r', takenAt: 1, surfaces: [{ id: 'orch', name: 'Orchestrator', layer: 'public', tests: { unit: 10 }, coverage: { files: 4, tested: 3 } }, { id: 'demo', name: 'Demo', layer: 'public', audience: 'customers', tests: {} }], edges: [{ from: 'orch', to: 'pg' }], gaps: [] }
   const ops: MapOps = {
@@ -32,7 +35,12 @@ function setup(): { ops: MapOps; state: { project: ProjectConfig; layout: MapLay
     saveProject: (c) => ((state.project = c), { ok: true, config: c }),
     saveLayout: (l) => void (state.layout = l),
     getSchema: (n) => state.schemas[n] ?? null,
-    saveSchema: (n, sch) => void (sch ? (state.schemas[n] = sch) : delete state.schemas[n])
+    saveSchema: (n, sch) => void (sch ? (state.schemas[n] = sch) : delete state.schemas[n]),
+    flows: () => state.flows,
+    saveFlow: (f) => void (state.flows = [...state.flows.filter((x) => x.id !== f.id), f]),
+    draft: () => state.draft,
+    showFlow: (f) => void (state.draft = f),
+    deleteFlow: (id) => state.flows.length !== (state.flows = state.flows.filter((x) => x.id !== id)).length
   }
   return { ops, state }
 }
@@ -117,6 +125,35 @@ describe('the map over MCP', () => {
     expect(state.project.edges.find((e) => e.from === 'orch')).toMatchObject({ kind: 'job', timing: 'async', notes: 'rollups' })
     expect(state.project.edges.find((e) => e.from === 'orch')!.schedule).toBeUndefined()
     expect(() => callMapTool(ops, 'link_nodes', { from: 'orch', to: 'pg', kind: 'carrier-pigeon' })).toThrow(/isn't a kind/)
+  })
+
+  it('saves a flow of real nodes, replaces it by title, and deletes it', () => {
+    const { ops, state } = setup()
+    const flow = { title: 'How orders are stored', steps: [{ from: 'orch', to: 'pg', label: 'INSERT order', kind: 'database', timing: 'realtime' }, { from: 'demo', to: 'orch', label: 'POST /orders' }] }
+    const out = callMapTool(ops, 'save_flow', flow) as { saved: { id: string; steps: number; nodes: number }; replaced: boolean; warnings: string[] }
+    expect(out.saved).toMatchObject({ id: 'how-orders-are-stored', steps: 2, nodes: 3 })
+    expect(out.replaced).toBe(false)
+    expect(out.warnings).toEqual([expect.stringMatching(/no line from demo to orch/)])
+    expect((callMapTool(ops, 'save_flow', { ...flow, summary: 'Again.' }) as { replaced: boolean }).replaced).toBe(true)
+    expect(state.flows).toHaveLength(1)
+    expect(() => callMapTool(ops, 'save_flow', { title: 'x', steps: [{ from: 'orch', to: 'nowhere', label: 'y' }] })).toThrow(/"nowhere" isn't a node on the map/)
+    expect(callMapTool(ops, 'get_flows', {})).toEqual({ flows: [expect.objectContaining({ id: 'how-orders-are-stored', title: 'How orders are stored' })] })
+    callMapTool(ops, 'delete_flow', { id: 'how-orders-are-stored' })
+    expect(state.flows).toEqual([])
+  })
+
+  it('shows a flow on the fly without saving it, and keeps a star when a flow is edited', () => {
+    const { ops, state } = setup()
+    const flow = { title: 'Orders', steps: [{ from: 'orch', to: 'pg', label: 'INSERT order' }] }
+    const out = callMapTool(ops, 'show_flow', flow) as { saved: boolean }
+    expect(out.saved).toBe(false)
+    expect(state.draft).toMatchObject({ id: 'draft', draft: true, title: 'Orders' })
+    expect(state.flows).toEqual([])
+    expect(callMapTool(ops, 'get_flows', {})).toMatchObject({ flows: [], shownNotSaved: { title: 'Orders' } })
+    expect(callMapTool(ops, 'get_flows', { id: 'draft' })).toMatchObject({ title: 'Orders' })
+    callMapTool(ops, 'save_flow', { ...flow, favorite: true })
+    callMapTool(ops, 'save_flow', { ...flow, summary: 'Edited.' })
+    expect(state.flows[0]).toMatchObject({ id: 'orders', favorite: true, summary: 'Edited.' })
   })
 
   it('gives a database its schema, in parts, and clears it', () => {

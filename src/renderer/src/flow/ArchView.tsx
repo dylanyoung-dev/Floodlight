@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Background, BackgroundVariant, Panel, ReactFlow, useReactFlow, type Edge as RFEdge, type Node } from '@xyflow/react'
+import { Background, BackgroundVariant, Panel, ReactFlow, useReactFlow, useUpdateNodeInternals, type Edge as RFEdge, type Node } from '@xyflow/react'
 import type { Edge, LinkTiming, NodeCategory, NodeRole, Pipeline, ProjectConfig, Snapshot, Surface } from '../../../shared/types'
 import { LINK_KINDS, categoryOf, timingOf } from '../../../shared/types'
 import { NODE_H, NODE_W, place, plan, type ArchItem, type ArchLine, type CollapseBy, type Direction } from './arch'
@@ -98,6 +98,15 @@ export default function ArchView({ snapshot, project, links: archLinks, selected
       live = false
     }
   }, [p, roles, dir])
+  // Two layouts in quick succession (a change, then its read a few ms later, as when the code isn't on
+  // this device) can leave React Flow without its nodes' handles measured, and it then draws no lines.
+  // Measure them again once each new layout is on screen.
+  const updateInternals = useUpdateNodeInternals()
+  useEffect(() => {
+    if (!laid) return
+    const raf = requestAnimationFrame(() => updateInternals(laid.items.map((i) => i.id)))
+    return () => cancelAnimationFrame(raf)
+  }, [laid, updateInternals])
   // Fit when the layout's shape changes (not on every hover).
   // (After React Flow has measured the new nodes, hence the short wait.)
   const shape = laid ? `${cicd}|${dir}|${by}|${code}|${integrations}|${[...open].join(',')}|${laid.items.length}` : ''

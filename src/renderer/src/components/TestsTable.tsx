@@ -1,4 +1,10 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { ClipboardList, Search } from 'lucide-react'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import type { Kind, Snapshot, TestCase } from '../../../shared/types'
 import { KINDS, KIND_LABEL } from '../../../shared/types'
 import { fmt, plural } from '../util'
@@ -84,37 +90,44 @@ export default function TestsTable({ snapshot, web, onPick }: { snapshot: Snapsh
 
   if (!all.length)
     return (
-      <div className="page">
-        <p className="page-lede">No tests by name yet. They appear after the next read of the branch.</p>
+      <div data-tw className="grid flex-1 place-items-center p-10">
+        <div className="flex max-w-sm flex-col items-center gap-2 text-center">
+          <ClipboardList className="size-6 text-muted-foreground" />
+          <p className="text-[13px] text-muted-foreground">No tests by name yet. They appear after the next read of the branch.</p>
+        </div>
       </div>
     )
 
   return (
     <div className="tests">
-      <div className="tests-bar">
-        <input className="tests-search" type="search" placeholder={`Search ${fmt(all.length)} tests, describe blocks and files`} value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
-        <div className="kinds" role="group" aria-label="Kind">
-          <button type="button" className={kind === 'all' ? 'on' : ''} onClick={() => setKind('all')}>
-            All <span>{fmt(searched.length)}</span>
-          </button>
-          {KINDS.filter((k) => all.some((t) => t.kind === k)).map((k) => (
-            <button key={k} type="button" className={kind === k ? 'on' : ''} onClick={() => setKind(k)} title={KIND_LABEL[k]}>
-              {k === 'e2e' ? 'E2E' : k[0].toUpperCase() + k.slice(1)} <span>{fmt(kindCounts[k] ?? 0)}</span>
-            </button>
-          ))}
+      <div data-tw className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[220px] flex-[1_1_320px] max-w-[560px]">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input className="h-9 pl-8" type="search" placeholder={`Search ${fmt(all.length)} tests, describe blocks and files`} value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
         </div>
-        <select className="tests-section" value={section} onChange={(e) => setSection(e.target.value)} aria-label="Section">
+        <ToggleGroup type="single" className="h-9" value={kind} onValueChange={(v) => v && setKind(v as typeof kind)} aria-label="Kind">
+          <ToggleGroupItem value="all" className="h-7">
+            All <span className="font-mono text-[11px] opacity-60">{fmt(searched.length)}</span>
+          </ToggleGroupItem>
+          {KINDS.filter((k) => all.some((t) => t.kind === k)).map((k) => (
+            <ToggleGroupItem key={k} value={k} className="h-7" title={KIND_LABEL[k]}>
+              {k === 'e2e' ? 'E2E' : k[0].toUpperCase() + k.slice(1)} <span className="font-mono text-[11px] opacity-60">{fmt(kindCounts[k] ?? 0)}</span>
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <NativeSelect className="max-w-[260px] [&_select]:h-9" value={section} onChange={(e) => setSection(e.target.value)} aria-label="Section">
           <option value="all">All sections</option>
           {sections.map(([id, n]) => (
             <option key={id} value={id}>
               {names.get(id) ?? id} ({fmt(n)})
             </option>
           ))}
-        </select>
+        </NativeSelect>
         {skipCount > 0 && (
-          <label className="tests-skip">
-            <input type="checkbox" checked={skipped} onChange={(e) => setSkipped(e.target.checked)} /> Skipped only ({fmt(skipCount)})
-          </label>
+          <Label className="ml-1 cursor-pointer font-normal">
+            <Checkbox checked={skipped} onCheckedChange={(c) => setSkipped(c === true)} />
+            Skipped only ({fmt(skipCount)})
+          </Label>
         )}
       </div>
 

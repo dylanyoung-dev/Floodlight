@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { ProjectConfig, Snapshot, WatchState } from '../../../shared/types'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+import PageHeader from './PageHeader'
 
 
 interface Props {
@@ -25,7 +29,8 @@ function WatchStatus({ watch: w, remote, onCheck }: { watch: WatchState; remote?
     return () => clearInterval(t)
   }, [])
   const busy = w.state === 'checking' || w.state === 'reading'
-  const tone = w.state === 'error' ? 'bad' : w.via === 'local' ? 'warn' : busy ? 'busy' : 'ok'
+  const tone = w.state === 'error' ? 'bad' : w.via === 'local' || w.via === 'none' ? 'warn' : busy ? 'busy' : 'ok'
+  const dot = { ok: 'bg-lime shadow-[0_0_8px_rgba(200,242,80,0.6)]', busy: 'bg-lime animate-pulse', warn: 'bg-warn', bad: 'bg-bad' }[tone]
   const text =
     w.state === 'reading'
       ? `Reading new commits on ${w.branch}…`
@@ -35,25 +40,28 @@ function WatchStatus({ watch: w, remote, onCheck }: { watch: WatchState; remote?
           ? w.via === 'folder'
             ? 'Reading the folder, not a branch'
             : 'Couldn’t check the branch'
-          : w.via === 'local'
-            ? `Following your local ${w.branch}`
-            : w.checkedAt
-              ? `Up to date · checked ${ago(w.checkedAt)}`
-              : 'Watching the branch'
+          : w.via === 'none'
+            ? 'Not cloned on this device · map only'
+            : w.via === 'local'
+              ? `Following your local ${w.branch}`
+              : w.checkedAt
+                ? `Up to date · checked ${ago(w.checkedAt)}`
+                : 'Watching the branch'
   const detail = [
     w.state === 'error' ? w.error : undefined,
     w.via === 'remote' && remote ? `Following ${w.branch} on ${remote}.` : undefined,
     w.via === 'local' && w.note ? `Following the local ${w.branch} branch: ${w.note}.` : undefined,
+    w.via === 'none' ? 'The map comes from the workspace file. Test counts and coverage need the code: set where the repo is cloned in the workspace’s settings.' : w.via !== 'local' && w.note ? `${w.note}.` : undefined,
     'Floodlight checks for new commits every minute and when you come back to the window, and reads the branch only when it changes.',
     'Click to check now.'
   ]
     .filter(Boolean)
     .join('\n')
   return (
-    <button type="button" className={`watch ${tone}`} onClick={onCheck} disabled={busy} title={detail}>
-      <span className="watch-dot" aria-hidden="true" />
+    <Button variant="outline" className={cn('h-9 gap-2 rounded-lg bg-muted px-3.5 font-medium text-text-2 hover:text-foreground disabled:opacity-100', tone === 'bad' && 'text-bad')} onClick={onCheck} disabled={busy} title={detail}>
+      <span className={cn('size-2 shrink-0 rounded-full', dot)} aria-hidden="true" />
       {text}
-    </button>
+    </Button>
   )
 }
 
@@ -66,32 +74,30 @@ export function webUrl(remote?: string): string | undefined {
 export default function TopBar({ title, snapshot, project, watch, onCheck }: Props): JSX.Element {
   const web = webUrl(project.repos[0]?.git.remote)
   return (
-    <header className="topbar">
-      <div className="topbar-title">
-        <h1>{title}</h1>
-        {snapshot && (
-          <span className="topbar-ref">
-            {snapshot.branch}
-            {snapshot.commit &&
-              (web ? (
-                <>
-                  {' @ '}
-                  <a
-                    className="commit"
-                    href={`${web}/commit/${snapshot.commit}`}
-                    onClick={(e) => (e.preventDefault(), window.floodlight.openExternal(`${web}/commit/${snapshot.commit}`))}
-                  >
-                    {snapshot.commit}
-                  </a>
-                </>
-              ) : (
-                ` @ ${snapshot.commit}`
-              ))}
-          </span>
-        )}
-        <span className="pill">Static parse · no tests run</span>
-      </div>
-      <WatchStatus watch={watch} remote={project.repos[0]?.git.remote} onCheck={onCheck} />
-    </header>
+    <PageHeader title={title} actions={<WatchStatus watch={watch} remote={project.repos[0]?.git.remote} onCheck={onCheck} />}>
+      {snapshot && (
+        <span className="truncate font-mono text-xs text-muted-foreground">
+          {snapshot.branch}
+          {snapshot.commit &&
+            (web ? (
+              <>
+                {' @ '}
+                <a
+                  className="text-inherit no-underline hover:text-lime"
+                  href={`${web}/commit/${snapshot.commit}`}
+                  onClick={(e) => (e.preventDefault(), window.floodlight.openExternal(`${web}/commit/${snapshot.commit}`))}
+                >
+                  {snapshot.commit}
+                </a>
+              </>
+            ) : (
+              ` @ ${snapshot.commit}`
+            ))}
+        </span>
+      )}
+      <Badge variant="outline" className="border-[#3a3a3a] px-2.5 py-0.5 text-xs font-normal text-muted-foreground">
+        Static parse · no tests run
+      </Badge>
+    </PageHeader>
   )
 }

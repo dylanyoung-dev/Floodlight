@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react'
+import { Check, ChevronRight, Copy } from 'lucide-react'
 import type { ClaudeLink, McpInfo, Settings } from '../../../shared/types'
+import { Note, Section } from './page'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Switch } from '@/components/ui/switch'
+
+const pre = 'w-full overflow-x-auto rounded-md border bg-[#0c0c0c] p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all text-text-2'
 
 const TOOLS: [string, string][] = [
   ['Read the map', 'groups, nodes, their types and stacks, tests and coverage'],
@@ -7,27 +15,28 @@ const TOOLS: [string, string][] = [
   ['Change groups', 'add your own, rename, describe, delete']
 ]
 
-const STATUS: Record<ClaudeLink, { text: string; tone: string }> = {
-  added: { text: 'Connected', tone: 'ok' },
+const STATUS: Record<ClaudeLink, { text: string; tone: 'default' | 'warn' | 'outline' }> = {
+  added: { text: 'Connected', tone: 'default' },
   outdated: { text: 'Needs updating', tone: 'warn' },
-  missing: { text: 'Not added', tone: 'off' },
-  unavailable: { text: 'Not installed', tone: 'off' }
+  missing: { text: 'Not added', tone: 'outline' },
+  unavailable: { text: 'Not installed', tone: 'outline' }
 }
 
-function Copy({ text, label }: { text: string; label: string }): JSX.Element {
+function CopyButton({ text, label }: { text: string; label: string }): JSX.Element {
   const [done, setDone] = useState(false)
   return (
-    <button
-      type="button"
-      className="btn"
+    <Button
+      variant="outline"
+      size="sm"
       onClick={() => {
         void navigator.clipboard.writeText(text)
         setDone(true)
         setTimeout(() => setDone(false), 1500)
       }}
     >
+      {done ? <Check /> : <Copy />}
       {done ? 'Copied' : label}
-    </button>
+    </Button>
   )
 }
 
@@ -36,29 +45,36 @@ function Client(props: { name: string; link: ClaudeLink; busy: boolean; onAdd: (
   const s = STATUS[props.link]
   const can = props.link !== 'unavailable'
   return (
-    <div className="claude-client">
-      <div className="claude-client-head">
-        <b>{props.name}</b>
-        <span className={`claude-status ${s.tone}`}>{s.text}</span>
-      </div>
-      <div className="claude-client-actions">
-        {props.link === 'added' ? (
-          <button type="button" className="btn" disabled={props.busy} onClick={props.onRemove}>
-            Remove
-          </button>
-        ) : (
-          <button type="button" className="btn primary" disabled={props.busy || !can} onClick={props.onAdd}>
-            {props.busy ? 'Working…' : props.link === 'outdated' ? 'Update' : `Add to ${props.name}`}
-          </button>
-        )}
-        {props.extra}
-      </div>
-      {props.after && props.link === 'added' && <p className="muted small">{props.after}</p>}
-      <details className="claude-manual">
-        <summary>Set it up by hand</summary>
-        {props.manual}
-      </details>
-    </div>
+    <Card className="gap-3 py-4">
+      <CardHeader>
+        <CardTitle>{props.name}</CardTitle>
+        <CardAction>
+          <Badge variant={s.tone}>{s.text}</Badge>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <div className="flex flex-wrap gap-2">
+          {props.link === 'added' ? (
+            <Button variant="outline" size="sm" disabled={props.busy} onClick={props.onRemove}>
+              Remove
+            </Button>
+          ) : (
+            <Button size="sm" disabled={props.busy || !can} onClick={props.onAdd}>
+              {props.busy ? 'Working…' : props.link === 'outdated' ? 'Update' : `Add to ${props.name}`}
+            </Button>
+          )}
+          {props.extra}
+        </div>
+        {props.after && props.link === 'added' && <Note>{props.after}</Note>}
+        <details className="group text-xs text-muted-foreground">
+          <summary className="flex cursor-pointer list-none items-center gap-1 select-none hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" />
+            Set it up by hand
+          </summary>
+          <div className="mt-2 flex flex-col items-start gap-2">{props.manual}</div>
+        </details>
+      </CardContent>
+    </Card>
   )
 }
 
@@ -85,30 +101,23 @@ export default function ClaudeSettings({ settings, onChange }: { settings: Setti
   }
 
   return (
-    <section className="setting claude">
-      <div className="claude-head">
-        <div>
-          <h3>Claude</h3>
-          <p className="muted">Let Claude read and change this map through a local MCP server. Only programs on this machine can connect, and it never touches your repo.</p>
-        </div>
-        <label className="switch" title={enabled ? 'On' : 'Off'}>
-          <input type="checkbox" checked={enabled} onChange={async (e) => onChange(await window.floodlight.saveSettings({ mcp: { enabled: e.target.checked } }))} />
-          <span />
-        </label>
-      </div>
-
+    <Section
+      title="Claude"
+      description="Let Claude read and change this map through a local MCP server. Only programs on this machine can connect, and it never touches your repo."
+      action={<Switch checked={enabled} title={enabled ? 'On' : 'Off'} aria-label="Claude's MCP server" onCheckedChange={async (on) => onChange(await window.floodlight.saveSettings({ mcp: { enabled: on } }))} />}
+    >
       {enabled && info && (
         <>
-          <div className="claude-what">
+          <div className="grid grid-cols-3 gap-2 max-wide:grid-cols-1">
             {TOOLS.map(([t, d]) => (
-              <div key={t}>
-                <b>{t}</b>
-                <span className="muted">{d}</span>
+              <div key={t} className="flex flex-col gap-1 rounded-lg border bg-card px-3.5 py-3">
+                <span className="text-[13px] font-medium">{t}</span>
+                <span className="text-xs leading-relaxed text-muted-foreground">{d}</span>
               </div>
             ))}
           </div>
 
-          <div className="claude-clients">
+          <div className="grid grid-cols-2 gap-2 max-[1100px]:grid-cols-1">
             <Client
               name="Claude Code"
               link={info.links.code}
@@ -118,9 +127,9 @@ export default function ClaudeSettings({ settings, onChange }: { settings: Setti
               after="Start a new Claude Code session (or run /mcp) to load the tools."
               manual={
                 <>
-                  <p className="muted small">Run this once in a terminal:</p>
-                  <pre className="mcp-config mono">{info.codeCommand}</pre>
-                  <Copy text={info.codeCommand} label="Copy command" />
+                  <span>Run this once in a terminal:</span>
+                  <pre className={pre}>{info.codeCommand}</pre>
+                  <CopyButton text={info.codeCommand} label="Copy command" />
                 </>
               }
             />
@@ -133,30 +142,30 @@ export default function ClaudeSettings({ settings, onChange }: { settings: Setti
               after="Quit Claude Desktop fully (from the tray too) and open it again to load the tools."
               extra={
                 info.links.desktopConfig ? (
-                  <button type="button" className="btn" onClick={() => window.floodlight.openClaudeDesktopConfig()}>
+                  <Button variant="outline" size="sm" onClick={() => window.floodlight.openClaudeDesktopConfig()}>
                     Open config file
-                  </button>
+                  </Button>
                 ) : undefined
               }
               manual={
                 <>
-                  <p className="muted small">
-                    Add this inside <span className="mono">mcpServers</span> in{' '}
-                    <span className="mono">{info.links.desktopConfig ?? '%APPDATA%\\Claude\\claude_desktop_config.json'}</span>, then restart Claude Desktop:
-                  </p>
-                  <pre className="mcp-config mono">{info.desktopEntry}</pre>
-                  <Copy text={info.desktopEntry} label="Copy entry" />
+                  <span>
+                    Add this inside <code className="font-mono text-foreground">mcpServers</code> in{' '}
+                    <code className="font-mono break-all text-foreground">{info.links.desktopConfig ?? '%APPDATA%\\Claude\\claude_desktop_config.json'}</code>, then restart Claude Desktop:
+                  </span>
+                  <pre className={pre}>{info.desktopEntry}</pre>
+                  <CopyButton text={info.desktopEntry} label="Copy entry" />
                 </>
               }
             />
           </div>
 
-          {error && <p className="claude-error">{error}</p>}
-          <p className="muted small">
-            {info.running ? 'Running.' : 'Not running.'} Floodlight must be open for Claude’s tools to answer. Try: “Put Postgres, DynamoDB and S3 in a Storage group.”
-          </p>
+          {error && <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</p>}
+          <Note>
+            <span className={info.running ? 'text-lime' : 'text-warn'}>{info.running ? 'Running.' : 'Not running.'}</span> Floodlight must be open for Claude's tools to answer. Try: “Put Postgres, DynamoDB and S3 in a Storage group.”
+          </Note>
         </>
       )}
-    </section>
+    </Section>
   )
 }
