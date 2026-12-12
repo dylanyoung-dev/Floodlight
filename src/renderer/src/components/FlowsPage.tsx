@@ -27,7 +27,7 @@ export default function FlowsPage({ flows, draft, snapshot, onOpen, onFavorite, 
       <article
         key={f.id}
         className={cn(
-          'group relative flex flex-col rounded-xl border bg-card transition-colors hover:border-lime-dim/70 hover:bg-[#141414]',
+          'group relative flex flex-col rounded-xl border bg-card transition-colors hover:border-lime-dim/70 hover:bg-[var(--c-141414)]',
           f.draft && 'border-dashed border-lime-dim/70 bg-lime-bg/30'
         )}
       >
@@ -109,7 +109,7 @@ export function Star({ on, onClick, className }: { on: boolean; onClick: () => v
     <Button
       variant="ghost"
       size="icon-sm"
-      className={cn('text-muted-2', on && 'text-[#f2c94c] hover:text-[#f2c94c]', className)}
+      className={cn('text-muted-2', on && 'text-[var(--c-f2c94c)] hover:text-[var(--c-f2c94c)]', className)}
       onClick={onClick}
       aria-pressed={on}
       aria-label={on ? 'Remove from favorites' : 'Add to favorites'}

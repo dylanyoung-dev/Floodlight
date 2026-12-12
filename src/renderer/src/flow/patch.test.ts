@@ -22,11 +22,11 @@ const snap: Snapshot = {
   repoPath: '/repo',
   takenAt: 1,
   surfaces: [
-    { id: 'api', name: 'API', layer: 'interfaces', tests: { unit: 5 } },
-    { id: 'pg', name: 'Postgres', layer: 'data', tests: { unit: 2 } }
+    { id: 'api', name: 'API', layer: 'interfaces', ext: { testing: { counts: { unit: 5 }, files: {}, specs: [] } } },
+    { id: 'pg', name: 'Postgres', layer: 'data', ext: { testing: { counts: { unit: 2 }, files: {}, specs: [] } } }
   ],
   edges: [{ from: 'api', to: 'pg', auto: true, real: 4 }],
-  gaps: []
+  findings: []
 }
 
 describe('showing a change made on the map before the next read', () => {
@@ -44,7 +44,7 @@ describe('showing a change made on the map before the next read', () => {
       ['pg', 'Postgres', 'data'],
       ['s-1', 'New section', 'public']
     ])
-    expect(out.surfaces[0].tests).toEqual({ unit: 5 })
+    expect(out.surfaces[0].ext?.testing?.counts).toEqual({ unit: 5 })
     expect(out.surfaces[2].audience).toBe('ai')
   })
 

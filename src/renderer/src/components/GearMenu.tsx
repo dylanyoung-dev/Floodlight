@@ -52,7 +52,7 @@ export function EditField({ value, placeholder, onDone, className }: { value: st
   return (
     <input
       className={cn(
-        'h-9 w-full min-w-0 rounded-md border border-ring bg-[#0e0e0e] px-2.5 text-[15px] font-semibold ring-[3px] ring-ring/40 outline-none placeholder:font-normal placeholder:text-muted-foreground',
+        'h-9 w-full min-w-0 rounded-md border border-ring bg-[var(--c-0e0e0e)] px-2.5 text-[15px] font-semibold ring-[3px] ring-ring/40 outline-none placeholder:font-normal placeholder:text-muted-foreground',
         className
       )}
       autoFocus

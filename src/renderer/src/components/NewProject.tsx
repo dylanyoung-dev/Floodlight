@@ -43,7 +43,7 @@ export default function NewProject({ onCreated, onCancel, first }: Props): JSX.E
   }
 
   return (
-    <main data-tw className="flex min-h-0 min-w-0 flex-col">
+    <main className="flex min-h-0 min-w-0 flex-col">
       <PageHeader title={first ? undefined : 'New workspace'} />
       <div className="grid flex-1 place-items-center overflow-auto px-5 py-10">
         <div className="flex w-full max-w-[560px] flex-col gap-6">

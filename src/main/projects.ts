@@ -1,3 +1,4 @@
+import { EXTENSIONS } from '../shared/extensions'
 import { app } from 'electron'
 import { createHash, randomBytes } from 'crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
@@ -93,7 +94,7 @@ function saveProject(config: ProjectConfig): ProjectConfig {
   return saved
 }
 export const projectForPath = (path: string): ProjectConfig | undefined => oldProjects().find((p) => p.repos[0]?.path && samePath(p.repos[0].path, path))
-const samePath = (a: string, b: string): boolean => resolve(a).toLowerCase() === resolve(b).toLowerCase()
+export const samePath = (a: string, b: string): boolean => resolve(a).toLowerCase() === resolve(b).toLowerCase()
 
 // Moves a project from before workspaces into a workspace file: its detected sections become the read
 // only repo's snapshot, what was added by hand stays in the workspace, the layout and schemas go with
@@ -145,7 +146,7 @@ export function problems(c: unknown, id: string): string[] {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return ['The configuration must be a JSON object.']
   if (o.id !== id) out.push(`"id" must stay "${id}".`)
   if (typeof o.name !== 'string' || !o.name.trim()) out.push('"name" must be a non-empty string.')
-  if (!Array.isArray(o.repos) || !o.repos.length) out.push('"repos" must list at least one repo.')
+  if (!Array.isArray(o.repos)) out.push('"repos" must be a list (it can be empty: Claude can map without one).')
   else
     o.repos.forEach((r, i) => {
       if (!r || typeof r.id !== 'string' || !r.id) out.push(`repos[${i}] needs an "id".`)
@@ -163,7 +164,21 @@ export function problems(c: unknown, id: string): string[] {
       if (!LAYER_IDS.has(s?.layer)) out.push(`${at}: "layer" must be one of ${[...LAYER_IDS].join(', ')}.`)
       if (s?.paths !== undefined && !Array.isArray(s.paths)) out.push(`${at}: "paths" must be a list.`)
       if (s?.imports !== undefined && !Array.isArray(s.imports)) out.push(`${at}: "imports" must be a list.`)
+      if (s?.resources !== undefined && (!Array.isArray(s.resources) || s.resources.some((r) => !r || typeof r.provider !== 'string' || typeof r.kind !== 'string' || typeof r.id !== 'string' || !r.id)))
+        out.push(`${at}: "resources" must be a list of { provider, kind, id }, e.g. { "provider": "sentry", "kind": "project", "id": "acme-api" }.`)
     })
+  }
+  if (o.environments !== undefined) {
+    const envs = Array.isArray(o.environments) ? o.environments : null
+    if (!envs?.length || envs.some((e) => !e || typeof e.id !== 'string' || !e.id || typeof e.name !== 'string')) out.push('"environments" must list at least one { id, name }, top of the stack first.')
+    else if (new Set(envs.map((e) => e.id)).size !== envs.length) out.push('"environments" uses an id twice.')
+  }
+  const envIds = new Set((Array.isArray(o.environments) ? o.environments : []).map((e) => e?.id))
+  for (const x of [...(Array.isArray(o.sections) ? o.sections : []), ...(Array.isArray(o.edges) ? o.edges : [])] as { notIn?: unknown; name?: string; from?: string; to?: string }[]) {
+    if (x?.notIn === undefined) continue
+    const what = x.name ?? `the line ${x.from} → ${x.to}`
+    if (!Array.isArray(x.notIn)) out.push(`${what}: "notIn" must be a list of environment ids.`)
+    else if (envIds.size && x.notIn.some((n) => !envIds.has(n as string))) out.push(`${what}: "notIn" names an environment the workspace doesn't have (${[...envIds].join(', ')}).`)
   }
   if (!Array.isArray(o.kindRules)) out.push('"kindRules" must be a list.')
   else
@@ -171,6 +186,20 @@ export function problems(c: unknown, id: string): string[] {
       if (typeof r?.path !== 'string' || !KIND_IDS.has(r?.kind)) out.push(`kindRules[${i}] needs a "path" and a "kind" (${[...KIND_IDS].join(', ')}).`)
     })
   if (o.edges !== undefined && !Array.isArray(o.edges)) out.push('"edges" must be a list.')
+  const ext = (o as { extensions?: { off?: unknown; on?: unknown } }).extensions
+  for (const key of ['off', 'on'] as const) {
+    const list = ext?.[key]
+    if (list === undefined) continue
+    if (!Array.isArray(list)) {
+      out.push(`"extensions.${key}" must be a list.`)
+      continue
+    }
+    for (const id of list) {
+      const e = EXTENSIONS.find((x) => x.id === id)
+      if (!e) out.push(`"extensions.${key}": there's no extension "${id}" (${EXTENSIONS.filter((x) => !x.required).map((x) => x.id).join(', ')}).`)
+      else if (key === 'off' && e.required) out.push(`"extensions.off": ${e.name} is required and can't be turned off.`)
+    }
+  }
   return out
 }
 
@@ -217,3 +246,17 @@ export function migrateOldSetup(repoPath: string | undefined): string | null {
   }
   return id
 }
+
+// What the extensions that read outside services last found (cost, performance, errors), kept so the app
+// opens with the last numbers instead of asking the services again.
+export const latestServices = <T>(id: string, env: string): T | null => readJson<T>(join(liveDir(id, env), 'services.json'))
+export const saveServices = (id: string, env: string, results: unknown): void => writeJson(join(liveDir(id, env), 'services.json'), results)
+
+// Screenshots, by environment: what was taken (shots.json) and the pictures (shots\<key>.jpg).
+export const shotsDir = (id: string, env: string): string => {
+  const d = join(liveDir(id, env), 'shots')
+  mkdirSync(d, { recursive: true })
+  return d
+}
+export const latestShots = <T>(id: string, env: string): T | null => readJson<T>(join(liveDir(id, env), 'shots.json'))
+export const saveShots = (id: string, env: string, value: unknown): void => writeJson(join(liveDir(id, env), 'shots.json'), value)

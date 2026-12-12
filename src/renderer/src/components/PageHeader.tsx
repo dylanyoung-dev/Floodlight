@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 export default function PageHeader({ title, children, actions, className }: { title?: ReactNode; children?: ReactNode; actions?: ReactNode; className?: string }): JSX.Element {
   return (
     <header
-      data-tw
+     
       className={cn(
         'flex h-14 shrink-0 items-center gap-3.5 border-b bg-background pr-[calc(20px+var(--wco))] pl-5 [-webkit-app-region:drag] [&>*]:[-webkit-app-region:no-drag]',
         className

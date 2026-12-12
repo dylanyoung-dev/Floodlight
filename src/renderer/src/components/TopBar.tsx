@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { ProjectConfig, Snapshot, WatchState } from '../../../shared/types'
 import { Badge } from '@/components/ui/badge'
+import { Moon, Settings, Settings2, Sun } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import PageHeader from './PageHeader'
 
@@ -12,6 +14,8 @@ interface Props {
   project: ProjectConfig
   watch: WatchState
   onCheck: () => void
+  onTheme: () => void // dark ↔ light
+  onNavigate: (to: 'project' | 'settings') => void
 }
 
 const ago = (t: number): string => {
@@ -59,7 +63,7 @@ function WatchStatus({ watch: w, remote, onCheck }: { watch: WatchState; remote?
     .join('\n')
   return (
     <Button variant="outline" className={cn('h-9 gap-2 rounded-lg bg-muted px-3.5 font-medium text-text-2 hover:text-foreground disabled:opacity-100', tone === 'bad' && 'text-bad')} onClick={onCheck} disabled={busy} title={detail}>
-      <span className={cn('size-2 shrink-0 rounded-full', dot)} aria-hidden="true" />
+      <span className={cn('fl-status-dot size-2 shrink-0 rounded-full', dot)} aria-hidden="true" />
       {text}
     </Button>
   )
@@ -71,10 +75,47 @@ export function webUrl(remote?: string): string | undefined {
   return m ? `https://github.com/${m[1]}/${m[2]}` : undefined
 }
 
-export default function TopBar({ title, snapshot, project, watch, onCheck }: Props): JSX.Element {
+// Beside the status: the theme first, then where to go.
+function AppMenu({ onTheme, onNavigate }: Pick<Props, 'onTheme' | 'onNavigate'>): JSX.Element {
+  const isLight = document.documentElement.classList.contains('light')
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="icon" className="size-9 rounded-lg bg-muted text-text-2 hover:text-foreground data-[state=open]:text-lime" aria-label="Menu" title="Menu">
+          <Settings strokeWidth={1.8} />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-56">
+        <DropdownMenuItem onSelect={onTheme}>
+          {isLight ? <Moon /> : <Sun />}
+          {isLight ? 'Switch to dark theme' : 'Switch to light theme'}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => onNavigate('project')}>
+          <Settings2 />
+          Workspace configuration
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onNavigate('settings')}>
+          <Settings />
+          Settings
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export default function TopBar({ title, snapshot, project, watch, onCheck, onTheme, onNavigate }: Props): JSX.Element {
   const web = webUrl(project.repos[0]?.git.remote)
   return (
-    <PageHeader title={title} actions={<WatchStatus watch={watch} remote={project.repos[0]?.git.remote} onCheck={onCheck} />}>
+    <PageHeader
+      title={title}
+      actions={
+        <div className="flex items-center gap-2">
+          <WatchStatus watch={watch} remote={project.repos[0]?.git.remote} onCheck={onCheck} />
+          <AppMenu onTheme={onTheme} onNavigate={onNavigate} />
+        </div>
+      }
+    >
       {snapshot && (
         <span className="truncate font-mono text-xs text-muted-foreground">
           {snapshot.branch}
@@ -95,7 +136,7 @@ export default function TopBar({ title, snapshot, project, watch, onCheck }: Pro
             ))}
         </span>
       )}
-      <Badge variant="outline" className="border-[#3a3a3a] px-2.5 py-0.5 text-xs font-normal text-muted-foreground">
+      <Badge variant="outline" className="border-[var(--c-3a3a3a)] px-2.5 py-0.5 text-xs font-normal text-muted-foreground">
         Static parse · no tests run
       </Badge>
     </PageHeader>

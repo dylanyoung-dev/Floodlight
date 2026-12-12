@@ -44,7 +44,7 @@ describe('reading a branch', () => {
     // Uncommitted: an edit and a new file. Neither should count.
     write(repo, { 'apps/web/a.test.ts': "it('a', () => {})", 'apps/web/b.test.ts': "it('c', () => {})" })
     const snap = scanProject(project(repo), await commitSource(repo, sha, 'main', 'local'))
-    expect(snap.surfaces.find((s) => s.id === 'web')?.tests).toEqual({ unit: 2 })
+    expect(snap.surfaces.find((s) => s.id === 'web')!.ext?.testing?.counts).toEqual({ unit: 2 })
     expect(snap).toMatchObject({ sha, commit: sha.slice(0, 7), branch: 'main', via: 'local' })
   })
 
@@ -65,7 +65,7 @@ describe('reading a branch', () => {
     expect(target).toEqual({ sha: pushed, branch: 'main', via: 'remote' })
     await ensureCommit(p, target)
     const snap = scanProject(p, await commitSource(local, target.sha, target.branch, target.via))
-    expect(snap.surfaces.find((s) => s.id === 'web')?.tests).toEqual({ unit: 3 })
+    expect(snap.surfaces.find((s) => s.id === 'web')!.ext?.testing?.counts).toEqual({ unit: 3 })
 
     // The clone's branch, its remote-tracking ref and its files are as they were.
     expect(git(local, 'rev-parse', 'HEAD')).toBe(before)
@@ -104,6 +104,6 @@ describe('the local file cache', () => {
     const fresh = await commitSource(repo, sha, 'main', 'local')
     const strip = (s: ReturnType<typeof scanProject>) => ({ ...s, takenAt: 0 })
     expect(strip(scanProject(project(repo), cached))).toEqual(strip(scanProject(project(repo), fresh)))
-    expect(scanProject(project(repo), cached).surfaces.find((s) => s.id === 'web')?.coverage).toMatchObject({ files: 2, tested: 2 })
+    expect(scanProject(project(repo), cached).surfaces.find((s) => s.id === 'web')!.ext?.testing?.coverage).toMatchObject({ files: 2, tested: 2 })
   })
 })

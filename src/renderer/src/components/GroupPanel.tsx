@@ -1,3 +1,4 @@
+import { testsOf, coverageOf, coveragePct } from '../../../shared/extensions'
 import { useEffect, useState } from 'react'
 import GearMenu, { EditField } from './GearMenu'
 import type { Counts, Kind, Surface } from '../../../shared/types'
@@ -36,12 +37,12 @@ export default function GroupPanel({ group: g, layerNote, moved, onSelect, onRen
     }
   }, [startRename]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => setEdit((e) => (startRename ? e : null)), [g.id]) // eslint-disable-line react-hooks/exhaustive-deps
-  const items = [...g.items].sort((a, b) => total(b.tests) - total(a.tests) || a.name.localeCompare(b.name))
+  const items = [...g.items].sort((a, b) => total(testsOf(b)) - total(testsOf(a)) || a.name.localeCompare(b.name))
   const tests: Counts = {}
-  for (const s of items) for (const [k, n] of Object.entries(s.tests)) tests[k as Kind] = (tests[k as Kind] ?? 0) + (n ?? 0)
-  const files = items.reduce((a, s) => a + (s.coverage?.files ?? 0), 0)
-  const tested = items.reduce((a, s) => a + (s.coverage?.tested ?? 0), 0)
-  const untested = items.filter((s) => total(s.tests) === 0).length
+  for (const s of items) for (const [k, n] of Object.entries(testsOf(s))) tests[k as Kind] = (tests[k as Kind] ?? 0) + (n ?? 0)
+  const files = items.reduce((a, s) => a + (coverageOf(s)?.files ?? 0), 0)
+  const tested = items.reduce((a, s) => a + (coverageOf(s)?.tested ?? 0), 0)
+  const untested = items.filter((s) => total(testsOf(s)) === 0).length
   const tiles = [...TILES, ...(['e2e', 'tooling'] as Kind[]).filter((k) => tests[k])]
   return (
     <Pane>
@@ -75,7 +76,7 @@ export default function GroupPanel({ group: g, layerNote, moved, onSelect, onRen
         </Button>
       )}
 
-      <Tiles tiles={tiles.map((k) => ({ label: KIND_LABEL[k], value: fmt(tests[k] ?? 0), sub: plural(items.filter((s) => s.tests[k]).length, 'section') }))} />
+      <Tiles tiles={tiles.map((k) => ({ label: KIND_LABEL[k], value: fmt(tests[k] ?? 0), sub: plural(items.filter((s) => testsOf(s)[k]).length, 'section') }))} />
 
       {files > 0 && (
         <PaneBlock title="Files with a test" meta={`${fmt(tested)} of ${fmt(files)} · ${Math.round((tested / files) * 100)}%`}>
@@ -87,12 +88,12 @@ export default function GroupPanel({ group: g, layerNote, moved, onSelect, onRen
         {items.length === 0 && <PaneSub>Empty. Drag sections in, or add one.</PaneSub>}
         <div>
           {items.map((s: Surface) => {
-            const n = total(s.tests)
+            const n = total(testsOf(s))
             return (
               <ListRow key={s.id} className="flex-row items-center gap-2.5" onClick={() => onSelect(s.id)}>
-                <KindRing counts={s.tests} coverage={s.coverage} size={22} />
+                <KindRing counts={testsOf(s)} coverage={coverageOf(s)} size={22} />
                 <span className="min-w-0 flex-1">
-                  <RowName name={s.name} count={`${s.coverage?.files ? `${Math.round((s.coverage.tested / s.coverage.files) * 100)}% of files · ` : ''}${n ? plural(n, 'test') : 'no tests'}`} />
+                  <RowName name={s.name} count={`${coveragePct(s) !== undefined ? `${coveragePct(s)}% of files · ` : ''}${n ? plural(n, 'test') : 'no tests'}`} />
                 </span>
               </ListRow>
             )

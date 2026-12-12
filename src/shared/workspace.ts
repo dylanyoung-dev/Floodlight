@@ -1,6 +1,9 @@
 import type { Edge, KindRule, MapLayout, ProjectConfig, RepoRef, SectionConfig } from './types'
 import { emptyLayout } from './types'
 import type { NodeSchema } from './schema'
+import type { ExtensionId } from './extensions'
+import { environmentsOf, type Environment } from './environments'
+import type { Deployment } from './deployments'
 
 // Floodlight keeps a map in three levels, each stored and versioned its own way:
 //
@@ -45,12 +48,12 @@ export interface WorkspaceRepo {
   branch?: string // the branch to follow; the default branch when absent
   mode: RepoMode
   file?: string // watched: where the structure file is in the repo (STRUCTURE_FILE when absent)
+  // Read only, mapped from its URL alone: the commit Floodlight reads, from its own copy, fetched on each
+  // device whose git can reach the repo. No one clones it.
+  pin?: string
 }
 
-export interface Environment {
-  id: string
-  name: string
-}
+export type { Environment }
 
 // What a version of the workspace holds. Everything but snapshots is kept in its history.
 export interface WorkspaceBody {
@@ -64,6 +67,8 @@ export interface WorkspaceBody {
   removed: { nodes: string[]; lines: string[] } // structure taken off by hand
   layout: MapLayout
   environments: Environment[]
+  deployments?: Deployment[] // what's built and shipped as a unit; nodes name theirs
+  extensions?: { off?: ExtensionId[]; on?: ExtensionId[] } // extensions turned off, or on, for everyone on the workspace
 }
 
 export interface WorkspaceVersion {
@@ -87,10 +92,10 @@ export interface WorkspaceFile extends WorkspaceBody {
 }
 
 export const KEEP_VERSIONS = 50
-const BODY_KEYS: (keyof WorkspaceBody)[] = ['name', 'repos', 'snapshots', 'added', 'links', 'nodeEdits', 'lineEdits', 'removed', 'layout', 'environments']
+const BODY_KEYS: (keyof WorkspaceBody)[] = ['name', 'repos', 'snapshots', 'added', 'links', 'nodeEdits', 'lineEdits', 'removed', 'layout', 'environments', 'deployments', 'extensions']
 // What a node's or line's workspace holds whoever changes it; anything else is structure.
-const NODE_WS_FIELDS = new Set(['name', 'blurb', 'group', 'enabled'])
-const LINE_WS_FIELDS = new Set(['label'])
+const NODE_WS_FIELDS = new Set(['name', 'blurb', 'group', 'enabled', 'resources', 'notIn', 'urls', 'deployments', 'urlPath']) // resources: links to outside services, not in the code
+const LINE_WS_FIELDS = new Set(['label', 'notIn']) // notIn: which environments it's left out of
 
 export const emptyBody = (name: string): WorkspaceBody => ({
   name,
@@ -102,7 +107,7 @@ export const emptyBody = (name: string): WorkspaceBody => ({
   lineEdits: {},
   removed: { nodes: [], lines: [] },
   layout: emptyLayout(),
-  environments: [{ id: 'default', name: 'Default' }]
+  environments: environmentsOf(undefined)
 })
 
 export const bodyOf = (f: WorkspaceBody): WorkspaceBody => Object.fromEntries(BODY_KEYS.map((k) => [k, f[k]])) as unknown as WorkspaceBody
@@ -117,7 +122,7 @@ export function normalizeBody(raw: Partial<WorkspaceBody>): WorkspaceBody {
     removed: { ...e.removed, ...raw.removed },
     layout: { ...emptyLayout(), ...raw.layout },
     snapshots: Object.fromEntries(Object.entries(raw.snapshots ?? {}).map(([k, s]) => [k, normalizeStructure(s)])),
-    environments: raw.environments?.length ? raw.environments : e.environments
+    environments: environmentsOf(raw.environments)
   } as WorkspaceBody
 }
 export function normalizeStructure(raw: Partial<Structure> | null | undefined): Structure {
@@ -156,6 +161,8 @@ export interface DeviceRepo {
 const clean = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null)) as T
 const apply = <T extends object>(base: T, edits: Record<string, unknown> | undefined): T => (edits ? clean({ ...base, ...edits } as T) : base)
 const lineKey = (e: { from: string; to: string }): string => `${e.from}>${e.to}`
+// Only the lists that have something in them.
+const extensionsOf = (x: { off?: ExtensionId[]; on?: ExtensionId[] }): { off?: ExtensionId[]; on?: ExtensionId[] } => ({ ...(x.off?.length ? { off: [...x.off] } : {}), ...(x.on?.length ? { on: [...x.on] } : {}) })
 
 export function compose(levels: Levels, meta: { id: string; createdAt?: number; savedAt?: number }, device: Record<string, DeviceRepo> = {}): ProjectConfig {
   const { body, structures } = levels
@@ -183,10 +190,24 @@ export function compose(levels: Levels, meta: { id: string; createdAt?: number; 
     mode: r.mode,
     ...(r.mode === 'watched' ? { file: r.file ?? STRUCTURE_FILE } : {}),
     available: !!device[r.id]?.path,
+    ...(r.pin ? { pin: r.pin } : {}),
     mapped: !!structures[r.id],
     ...(structures[r.id]?.commit ? { commit: structures[r.id]!.commit } : {})
   }))
-  return { version: 2, id: meta.id, name: body.name, repos, sections, kindRules, edges, createdAt: meta.createdAt ?? 0, ...(meta.savedAt ? { savedAt: meta.savedAt } : {}) }
+  return {
+    version: 2,
+    id: meta.id,
+    name: body.name,
+    repos,
+    sections,
+    kindRules,
+    edges,
+    ...(body.extensions?.off?.length || body.extensions?.on?.length ? { extensions: extensionsOf(body.extensions) } : {}),
+    environments: body.environments.map((e) => ({ ...e })),
+    ...(body.deployments?.length ? { deployments: body.deployments.map((d) => ({ ...d, ...(d.urls ? { urls: { ...d.urls } } : {}) })) } : {}),
+    createdAt: meta.createdAt ?? 0,
+    ...(meta.savedAt ? { savedAt: meta.savedAt } : {})
+  }
 }
 
 // ---- routing a saved project back to the levels ----
@@ -254,10 +275,15 @@ export function route(levels: Levels, next: ProjectConfig, origin: Origin): Rout
   // Repos: names, URLs, branches, modes; the folder each is cloned in stays on this device.
   const device: Record<string, DeviceRepo> = {}
   body.name = next.name
+  if (next.extensions?.off?.length || next.extensions?.on?.length) body.extensions = extensionsOf(next.extensions)
+  else delete body.extensions
+  if (next.environments?.length) body.environments = next.environments.map((e) => ({ ...e }))
+  if (next.deployments?.length) body.deployments = next.deployments.map((d) => clean({ ...d }) as Deployment)
+  else delete body.deployments
   body.repos = next.repos.map((r) => {
     const was = levels.body.repos.find((x) => x.id === r.id)
     if (r.path) device[r.id] = { path: r.path }
-    return clean({ id: r.id, name: r.name, url: r.url ?? r.git.remote ?? was?.url ?? '', branch: r.git.branch || undefined, mode: r.mode ?? was?.mode ?? 'readonly', file: r.mode === 'watched' || was?.mode === 'watched' ? (r.file ?? was?.file) : undefined }) as WorkspaceRepo
+    return clean({ id: r.id, name: r.name, url: r.url ?? r.git.remote ?? was?.url ?? '', branch: r.git.branch || undefined, mode: r.mode ?? was?.mode ?? 'readonly', pin: r.pin, file: r.mode === 'watched' || was?.mode === 'watched' ? (r.file ?? was?.file) : undefined }) as WorkspaceRepo
   })
   const repoIds = new Set(body.repos.map((r) => r.id))
   const first = body.repos[0]?.id
@@ -377,7 +403,9 @@ const KEY_WORDS: Record<keyof WorkspaceBody, string> = {
   lineEdits: 'line labels and edits',
   removed: 'what was taken off',
   layout: 'the layout and groups',
-  environments: 'environments'
+  environments: 'environments',
+  deployments: 'deployments',
+  extensions: 'extensions'
 }
 
 export function changedKeys(a: WorkspaceBody, b: WorkspaceBody): (keyof WorkspaceBody)[] {

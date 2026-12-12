@@ -67,7 +67,7 @@ export default function Links(p: Props): JSX.Element {
     const key = `${e.from}>${e.to}`
     const mine = p.drawn.has(key)
     return (
-      <div key={key} className="group/l flex items-center gap-1.5 border-b border-[#1e1e1e] py-1.5 last:border-b-0">
+      <div key={key} className="group/l flex items-center gap-1.5 border-b border-[var(--c-1e1e1e)] py-1.5 last:border-b-0">
         <button type="button" className="flex min-w-0 flex-1 cursor-pointer items-baseline gap-2 truncate text-left text-[13px] outline-none hover:text-lime focus-visible:text-lime" onClick={() => p.onSelect(other)} title="Select it">
           {name.get(other)}
           {e.label && <span className="truncate text-xs text-muted-foreground">{e.label}</span>}
@@ -75,7 +75,7 @@ export default function Links(p: Props): JSX.Element {
         {mine ? (
           <>
             <button type="button" className="cursor-pointer" onClick={() => p.onMocked(e.from, e.to, !e.mocked)} title="Real or mocked in tests: click to switch">
-              <Chip tone={e.mocked ? 'mocked' : 'lime'} className="hover:border-[#555]">
+              <Chip tone={e.mocked ? 'mocked' : 'lime'} className="hover:border-[var(--c-555555)]">
                 {e.mocked ? 'mocked' : 'real'}
               </Chip>
             </button>

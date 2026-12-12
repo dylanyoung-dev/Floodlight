@@ -1,16 +1,22 @@
+import { type Coverage } from '../../../shared/extensions'
+import type { MapLens } from '../extensions/types'
+import { cardOf } from '../extensions'
 import { useEffect, useState } from 'react'
+import { EyeOff, Trash2 } from 'lucide-react'
 import { BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, Position, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react'
 import type { Counts, Kind, Surface } from '../../../shared/types'
-import { total } from '../../../shared/types'
 import { signed } from '../util'
 import TechIcons from './TechIcons'
 import { LANE, pathOf } from './route'
-import { CARD_H, CARD_W, chipText, countsText, level, reachParts, techText, type Group } from './layout'
+import { CARD_H, CARD_W, chipText, techText, type Group } from './layout'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { cn } from '@/lib/utils'
 
 // Node and edge components for the canvas. Sizes and colours follow FlowMap.dc.html.
 
 export interface Ctx {
-  kind: Kind | 'all'
+  lens: MapLens // what colours the cards (one extension's view, or none)
   selected: string | null
   onSelect: (id: string) => void
   onOpen: (id: string) => void // open the section's own map
@@ -45,69 +51,89 @@ type XY = { x: number; y: number }
 
 // Two rings. Outer: the share of the section's source files a test reaches. Inner: four quarters, unit,
 // smoke, regression and e2e, lit when the section has any of that kind.
-export function KindRing({ counts, coverage, size = 36 }: { counts: Counts; coverage?: Surface['coverage']; size?: number }): JSX.Element {
+const LIME = 'var(--c-c8f250)'
+const OFF = 'var(--c-2c2c2c)'
+const MOCKED = 'var(--c-8ab4ff)'
+export function KindRing({ counts, coverage, size = 36, className }: { counts: Counts; coverage?: Coverage; size?: number; className?: string }): JSX.Element {
   const outer = 2 * Math.PI * 16
   const inner = 2 * Math.PI * 10.5
   const share = coverage?.files ? coverage.tested / coverage.files : 0
   return (
-    <svg width={size} height={size} viewBox="0 0 36 36" aria-hidden="true" className="cov-ring">
-      <circle cx="18" cy="18" r="16" className="track" />
-      {share > 0 && <circle cx="18" cy="18" r="16" className="share" strokeDasharray={`${Math.max(1.5, share * outer)} ${outer}`} transform="rotate(-90 18 18)" />}
+    <svg width={size} height={size} viewBox="0 0 36 36" aria-hidden="true" className={cn('flex-none', className)} fill="none">
+      <circle cx="18" cy="18" r="16" stroke={OFF} strokeWidth={3} />
+      {share > 0 && <circle cx="18" cy="18" r="16" stroke={LIME} strokeWidth={3} strokeLinecap="round" strokeDasharray={`${Math.max(1.5, share * outer)} ${outer}`} transform="rotate(-90 18 18)" />}
       {(['unit', 'smoke', 'regression', 'e2e'] as Kind[]).map((k, i) => (
-        <circle key={k} cx="18" cy="18" r="10.5" className={`kind ${counts[k] ? 'on' : 'off'}`} strokeDasharray={`${inner / 4 - 3} ${inner - (inner / 4 - 3)}`} transform={`rotate(${i * 90 - 90 + 6} 18 18)`} />
+        <circle key={k} cx="18" cy="18" r="10.5" stroke={counts[k] ? LIME : OFF} strokeWidth={3.5} strokeDasharray={`${inner / 4 - 3} ${inner - (inner / 4 - 3)}`} transform={`rotate(${i * 90 - 90 + 6} 18 18)`} />
       ))}
     </svg>
   )
 }
 
-export const coverageText = (c?: Surface['coverage']): string | undefined =>
+export const coverageText = (c?: Coverage): string | undefined =>
   c?.files ? `${Math.round((c.tested / c.files) * 100)}% of ${c.files.toLocaleString('en-US')} files tested` : undefined
 
 export function SectionNode({ data }: NodeProps<SectionNodeT>): JSX.Element {
   const { surface: s, ctx } = data
   const selected = ctx.selected === s.id
-  const moved = ctx.drift?.[s.id] ? total(ctx.drift[s.id]) : 0
-  const tier = level(s, ctx.kind)
-  const counts = countsText(s.tests) || 'no tests'
+  const face = cardOf(ctx.lens, s, { drift: ctx.drift })
+  const moved = face.moved ?? 0
+  const dim = !!face.dim
+  const stub = (t: Tone): string => (t === 'mocked' ? MOCKED : LIME)
   return (
     <>
       {data.inTone && (
-        <svg className={`stub in ${data.inTone}`} width="12" height={data.inStub} style={{ left: CARD_W / 2 - 6, top: -data.inStub }} aria-hidden="true">
-          <line x1="6" y1="0" x2="6" y2={data.inStub - 4} />
-          <path d={`M2 ${data.inStub - 7} L6 ${data.inStub - 1} L10 ${data.inStub - 7} Z`} />
+        <svg className={`stub in ${data.inTone} pointer-events-none absolute overflow-visible`} width="12" height={data.inStub} style={{ left: CARD_W / 2 - 6, top: -data.inStub }} aria-hidden="true">
+          <line x1="6" y1="0" x2="6" y2={data.inStub - 4} stroke={stub(data.inTone)} strokeWidth={2} strokeDasharray={data.inTone === 'mocked' ? '5 4' : undefined} />
+          <path d={`M2 ${data.inStub - 7} L6 ${data.inStub - 1} L10 ${data.inStub - 7} Z`} fill={stub(data.inTone)} />
         </svg>
       )}
       {data.outTone && (
-        <svg className={`stub out ${data.outTone}`} width="12" height={data.outStub} style={{ left: CARD_W / 2 - 6, top: CARD_H }} aria-hidden="true">
-          <line x1="6" y1="0" x2="6" y2={data.outStub} />
+        <svg className={`stub out ${data.outTone} pointer-events-none absolute overflow-visible`} width="12" height={data.outStub} style={{ left: CARD_W / 2 - 6, top: CARD_H }} aria-hidden="true">
+          <line x1="6" y1="0" x2="6" y2={data.outStub} stroke={stub(data.outTone)} strokeWidth={2} strokeDasharray={data.outTone === 'mocked' ? '5 4' : undefined} />
         </svg>
       )}
       <Handle type="target" position={Position.Top} className={`dot ${data.inTone ?? 'none'}`} isConnectable={ctx.editable} />
-      <div className={`card ${tier}${selected ? ' selected' : ''}`} style={{ width: CARD_W, height: CARD_H }}>
-        <span className="ring-wrap" title={[coverageText(s.coverage) ?? 'No source files found for this section', `Kinds: ${(['unit', 'smoke', 'regression', 'e2e'] as Kind[]).filter((k) => s.tests[k]).join(', ') || 'none'}`].join('\n')}>
-          <KindRing counts={s.tests} coverage={s.coverage} />
-        </span>
-        <span className="card-text">
-          <b>{s.name}</b>
-          <span className="counts" title={counts}>
-            {counts}
+      <div
+       
+        className={cn(
+          'section-card relative box-border flex cursor-pointer items-center gap-2.5 rounded-lg border-2 border-[var(--c-2c2c2c)] bg-[var(--c-121212)] px-3 py-2 leading-4 text-foreground transition-[opacity,border-color,box-shadow]',
+          face.status === 'good' && 'border-lime bg-lime-bg',
+          face.status === 'fair' && 'border-lime-dim bg-[var(--c-10130a)]',
+          face.status === 'poor' && 'border-bad/70 bg-[var(--c-170d0c)]',
+          selected && 'border-lime shadow-[0_0_0_4px_rgba(200,242,80,0.14),0_0_34px_rgba(200,242,80,0.4)]'
+        )}
+        style={{ width: CARD_W, height: CARD_H }}
+      >
+        {face.badge && (
+          <span className={cn('flex flex-none', dim && 'opacity-50')} title={face.badgeTitle}>
+            {face.badge}
           </span>
-          <span className="reach">
-            {reachParts(s).map((p, i) => (
-              <span key={p.tone + i}>
-                {i > 0 && ' · '}
-                <span className={`tone-${p.tone}`}>{p.text}</span>
-              </span>
-            ))}
-          </span>
+        )}
+        <span className={cn('flex min-w-0 flex-col [&>*]:truncate', dim && 'opacity-50')}>
+          <b className="text-sm font-bold">{s.name}</b>
+          {face.line !== undefined && (
+            <span className={cn('font-mono text-[11px] text-text-2', face.setup && 'font-sans text-warn')} title={face.line}>
+              {face.line}
+            </span>
+          )}
+          {face.parts && face.parts.length > 0 && (
+            <span className="text-xs">
+              {face.parts.map((p, i) => (
+                <span key={p.tone + i}>
+                  {i > 0 && ' · '}
+                  <span className={p.tone === 'mocked' ? 'text-mocked' : p.tone === 'accent' ? 'text-[var(--c-a9c65a)]' : p.tone === 'muted' ? 'text-muted-foreground' : p.tone === 'bad' ? 'text-bad' : 'text-lime'}>{p.text}</span>
+                </span>
+              ))}
+            </span>
+          )}
         </span>
         {s.tech && (
-          <span className="tech">
-            <TechIcons tech={s.tech} size={14} />
+          <span className={cn('absolute -top-3 left-2.5 flex h-[23px] items-center rounded-full border border-[var(--c-3a3a3a)] bg-background px-2 text-[var(--c-c9c9c4)]', dim && 'border-[var(--c-2c2c2c)] text-[var(--c-77776f)]')}>
+            <TechIcons tech={s.tech} size={14} className={dim ? 'opacity-55' : undefined} />
           </span>
         )}
         {moved !== 0 && (
-          <span className={`drift ${moved > 0 ? 'up' : 'down'}`} title="Change since the previous read">
+          <span className={cn('absolute -top-[9px] right-2.5 h-4 rounded-full border border-current bg-background px-[5px] font-mono text-[10px] leading-[14px]', moved > 0 ? 'text-lime' : 'text-bad')} title="Change since the previous read">
             {signed(moved)}
           </span>
         )}
@@ -119,8 +145,8 @@ export function SectionNode({ data }: NodeProps<SectionNodeT>): JSX.Element {
 
 function ZoneLabel({ group }: { group: Group }): JSX.Element {
   return (
-    <div className="zone-label">
-      <b>{group.label}</b>
+    <div className="absolute top-3 right-4 left-4 truncate text-xs leading-4 text-muted-foreground">
+      <b className="text-[13px] font-bold text-foreground">{group.label}</b>
       {group.hint && <> · {group.hint}</>}
     </div>
   )
@@ -134,7 +160,7 @@ function Resizer({ id, min, ctx, groupId }: { id: string; min: { w: number; h: n
       minWidth={min.w}
       minHeight={min.h}
       isVisible
-      color="#C8F250"
+      color="var(--c-c8f250)"
       handleClassName="resize-handle"
       lineClassName="resize-line"
       onResizeEnd={(_, b) => ctx.onResized(groupId, { x: b.x, y: b.y, w: b.width, h: b.height })}
@@ -147,7 +173,7 @@ export function ZoneNode({ id, data }: NodeProps<ZoneNodeT>): JSX.Element {
   return (
     <>
       <Resizer id={id} min={data.min} ctx={ctx} groupId={group.id} />
-      <div className={`zone${group.custom ? ' custom' : ''}${ctx.groupSel === group.id ? ' picked' : ''}`} style={{ width: '100%', height: '100%' }}>
+      <div className={cn('zone relative box-border size-full rounded-[10px] border border-dashed border-[var(--c-444444)] bg-[var(--c-121212)]', group.custom && 'border-[var(--c-4a4a4a)]', ctx.groupSel === group.id && 'border-solid border-lime shadow-[0_0_0_3px_rgba(200,242,80,0.12)]')}>
         <ZoneLabel group={group} />
       </div>
     </>
@@ -159,14 +185,18 @@ export function ClusterNode({ id, data }: NodeProps<ClusterNodeT>): JSX.Element 
   return (
     <>
       <Resizer id={id} min={data.min} ctx={ctx} groupId={data.group.id} />
-      <div className={`zone${ctx.groupSel === data.group.id ? ' picked' : ''}`} style={{ width: '100%', height: '100%' }}>
+      <div className={cn('zone relative box-border size-full rounded-[10px] border border-dashed border-[var(--c-444444)] bg-[var(--c-121212)]', ctx.groupSel === data.group.id && 'border-solid border-lime shadow-[0_0_0_3px_rgba(200,242,80,0.12)]')}>
         <ZoneLabel group={data.group} />
-        <div className="chips" style={{ width: data.w - 32 }}>
+        <div className="absolute top-11 left-4 flex flex-wrap gap-1.5" style={{ width: data.w - 32 }}>
           {data.group.items.map((s) => (
             <button
               key={s.id}
               type="button"
-              className={`chip nodrag ${level(s, ctx.kind)}${ctx.selected === s.id ? ' selected' : ''}`}
+              className={cn(
+                'nodrag inline-flex cursor-pointer items-center rounded-full border border-[var(--c-3a3a3a)] bg-[var(--c-161616)] px-[9px] py-[3px] text-xs leading-4 whitespace-nowrap text-foreground transition-colors hover:border-lime-dim',
+                cardOf(ctx.lens, s, {}).dim && 'text-muted-foreground',
+                ctx.selected === s.id && 'border-lime shadow-[0_0_0_3px_rgba(200,242,80,0.14)] hover:border-lime'
+              )}
               onClick={(e) => (e.stopPropagation(), ctx.onSelect(s.id))}
               draggable={ctx.editable}
               onDragStart={(e) => {
@@ -174,10 +204,10 @@ export function ClusterNode({ id, data }: NodeProps<ClusterNodeT>): JSX.Element 
                 e.dataTransfer.setData(SECTION_DRAG, s.id)
                 e.dataTransfer.effectAllowed = 'move'
               }}
-              title={[techText(s.tech), countsText(s.tests) || 'no tests'].filter(Boolean).join('\n')}
+              title={[techText(s.tech), cardOf(ctx.lens, s, {}).chipTitle].filter(Boolean).join('\n')}
             >
-              {s.tech && <TechIcons tech={{ stack: s.tech.stack }} size={11} />}
-              {s.name} <span className="chip-count">{chipText(s)}</span>
+              {s.tech && <TechIcons tech={{ stack: s.tech.stack }} size={11} className="mr-[5px]" />}
+              {s.name}&nbsp;<span className="font-mono text-[11px] text-muted-foreground">{chipText(s)}</span>
             </button>
           ))}
         </div>
@@ -204,17 +234,23 @@ function LineBar({ at, a }: { at: XY; a: LineActions }): JSX.Element {
   const [text, setText] = useState(a.label ?? '')
   useEffect(() => setText(a.label ?? ''), [a.label])
   return (
-    <div className="line-bar nodrag nopan" style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }} onClick={(e) => e.stopPropagation()}>
+    <div
+     
+      className="nodrag nopan pointer-events-auto absolute z-[5] flex items-center gap-1 rounded-lg border border-[var(--c-2c2c2c)] bg-popover p-1 shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
+      style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}
+      onClick={(e) => e.stopPropagation()}
+    >
       {a.auto ? (
         <>
-          <span className="line-bar-note">Drawn by Floodlight from which tests use it</span>
-          <button type="button" onClick={a.onDelete} title="Hide this line (Delete)">
-            Hide
-          </button>
+          <span className="px-1.5 text-xs whitespace-nowrap text-muted-foreground">Drawn by Floodlight from which tests use it</span>
+          <Button size="sm" variant="outline" className="h-[26px]" onClick={a.onDelete} title="Hide this line (Delete)">
+            <EyeOff /> Hide
+          </Button>
         </>
       ) : (
         <>
-          <input
+          <Input
+            className="h-[26px] w-[120px] bg-background text-xs"
             value={text}
             placeholder="Label"
             onChange={(e) => setText(e.target.value)}
@@ -225,12 +261,12 @@ function LineBar({ at, a }: { at: XY; a: LineActions }): JSX.Element {
             onBlur={() => text !== (a.label ?? '') && a.onLabel(text)}
             aria-label="Line label"
           />
-          <button type="button" className={a.mocked ? 'mocked' : 'real'} onClick={() => a.onMocked(!a.mocked)} title="Real: tests call it for real. Mocked: tests mock this hop.">
+          <Button size="sm" variant="outline" className={cn('h-[26px]', a.mocked ? 'text-mocked' : 'text-lime')} onClick={() => a.onMocked(!a.mocked)} title="Real: tests call it for real. Mocked: tests mock this hop.">
             {a.mocked ? 'Mocked' : 'Real'}
-          </button>
-          <button type="button" onClick={a.onDelete} title="Delete this line (Delete)">
-            Delete
-          </button>
+          </Button>
+          <Button size="sm" variant="ghost" className="h-[26px] text-muted-foreground hover:text-destructive" onClick={a.onDelete} title="Delete this line (Delete)">
+            <Trash2 /> Delete
+          </Button>
         </>
       )}
     </div>
@@ -282,7 +318,12 @@ export function FlowEdge({ id, data }: EdgeProps<FlowEdgeT>): JSX.Element {
       {data?.label && (!data.endLabel || spot || fallback) && (
         <EdgeLabelRenderer>
           <div
-            className={`edge-label${data.bundle ? ' bundle' : ''}${data.endLabel ? ' at-end' : ''}`}
+           
+            className={cn(
+              'pointer-events-none absolute box-border h-[22px] rounded-full border bg-background px-2.5 text-[11px] leading-5 whitespace-nowrap text-muted-foreground',
+              data.bundle && 'font-semibold',
+              data.endLabel && 'h-5 border-[var(--c-2c2c2c)] px-2 leading-[18px] shadow-[0_0_0_3px_var(--c-0a0a0a)]'
+            )}
             style={{
               // Flow view: just before the line enters its target, so each label has a place of its own
               // (lines out of one node share a trunk, and labels at their middles would pile up).
@@ -299,7 +340,7 @@ export function FlowEdge({ id, data }: EdgeProps<FlowEdgeT>): JSX.Element {
             {data.label.map((p, i) => (
               <span key={i}>
                 {i > 0 && ' · '}
-                <span className={p.tone}>{p.text}</span>
+                <span className={p.tone === 'mocked' ? 'text-mocked' : 'text-lime'}>{p.text}</span>
               </span>
             ))}
           </div>
@@ -315,8 +356,8 @@ export function ArrowDefs(): JSX.Element {
     <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
       <defs>
         {[
-          ['fl-arrow-real', '#C8F250'],
-          ['fl-arrow-mocked', '#8AB4FF']
+          ['fl-arrow-real', 'var(--c-c8f250)'],
+          ['fl-arrow-mocked', 'var(--c-8ab4ff)']
         ].map(([id, color]) => (
           <marker key={id} id={id} orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible">
             <path d="M0 0 L4 2 L0 4 Z" fill={color} />

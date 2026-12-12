@@ -1,3 +1,4 @@
+import { extensionMeta, testsOf, testFilesOf } from '../../../shared/extensions'
 import type { Snapshot } from '../../../shared/types'
 import { KIND_LABEL, KINDS, total } from '../../../shared/types'
 import { ChevronRight } from 'lucide-react'
@@ -7,12 +8,12 @@ import { Badge } from '@/components/ui/badge'
 
 // Gaps: the totals, then each gap the read found and the sections without tests.
 export function GapsView({ snapshot, onPick }: { snapshot: Snapshot; onPick: (id: string) => void }): JSX.Element {
-  const tests = snapshot.surfaces.reduce((a, s) => a + total(s.tests), 0)
-  const files = snapshot.surfaces.reduce((a, s) => a + total(s.files ?? {}), 0)
-  const byKind = KINDS.map((k) => [k, snapshot.surfaces.reduce((a, s) => a + (s.tests[k] ?? 0), 0)] as const)
-  const empty = snapshot.surfaces.filter((s) => total(s.tests) === 0)
-  // "X has no tests" gaps are the empty sections, listed below with a link to each.
-  const gaps = snapshot.gaps.filter((g) => !empty.some((s) => g.text === `${s.name} has no tests`))
+  const tests = snapshot.surfaces.reduce((a, s) => a + total(testsOf(s)), 0)
+  const files = snapshot.surfaces.reduce((a, s) => a + total(testFilesOf(s)), 0)
+  const byKind = KINDS.map((k) => [k, snapshot.surfaces.reduce((a, s) => a + (testsOf(s)[k] ?? 0), 0)] as const)
+  const empty = snapshot.surfaces.filter((s) => total(testsOf(s)) === 0)
+  // Findings from every extension. A section without tests is listed below instead, with a link to it.
+  const gaps = (snapshot.findings ?? []).filter((f) => !(f.extension === 'testing' && f.node && empty.some((s) => s.id === f.node)))
   return (
     <PageBody width="wide">
       <div className="flex flex-col gap-3">
@@ -32,11 +33,9 @@ export function GapsView({ snapshot, onPick }: { snapshot: Snapshot; onPick: (id
         <Section title={<Count label="Gaps" n={gaps.length} />}>
           <ul className="divide-y overflow-hidden rounded-lg border bg-card">
             {gaps.map((g) => (
-              <li key={g.text} className="flex items-center justify-between gap-4 px-4 py-2.5 text-[13px]">
+              <li key={`${g.extension}:${g.node ?? ''}:${g.text}`} className="flex items-center justify-between gap-4 px-4 py-2.5 text-[13px]">
                 <span>{g.text}</span>
-                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {fmt(g.missing)} of {fmt(g.of)}
-                </span>
+                <span className="shrink-0 text-xs text-muted-foreground">{extensionMeta(g.extension).name}</span>
               </li>
             ))}
           </ul>

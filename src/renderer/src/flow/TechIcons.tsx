@@ -28,6 +28,11 @@ import {
   siClerk,
   siCloudflare,
   siCloudflareworkers,
+  siVercel,
+  siNetlify,
+  siFlydotio,
+  siRender,
+  siGooglecloud,
   siExpress,
   siFastify,
   siHono,
@@ -48,6 +53,7 @@ import {
   type SimpleIcon
 } from 'simple-icons'
 import type { Tech } from '../../../shared/types'
+import { cn } from '@/lib/utils'
 // AWS's own Architecture Icons (aws.amazon.com/architecture/icons), for diagrams like this one.
 import awsIcon from '../assets/tech/aws/aws.svg'
 import dynamodbIcon from '../assets/tech/aws/dynamodb.svg'
@@ -91,6 +97,12 @@ const BRAND: Record<string, SimpleIcon> = {
   'Next.js': siNextdotjs,
   'Cloudflare Workers': siCloudflareworkers,
   Cloudflare: siCloudflare,
+  // hosts (a deployment's)
+  Vercel: siVercel,
+  Netlify: siNetlify,
+  'Fly.io': siFlydotio,
+  Render: siRender,
+  'Google Cloud': siGooglecloud,
   Neon: siNeon,
   Postgres: siPostgresql,
   Supabase: siSupabase,
@@ -120,11 +132,15 @@ export const hasLogo = (s: string): boolean => !!(BRAND[s] || AWS[s])
 function fill(hex: string): string {
   const n = parseInt(hex, 16)
   const lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255
-  return lum < 0.35 ? '#e8e8e3' : `#${hex}`
+  // Near-black brands take the text color, so they show on dark and light.
+  return lum < 0.35 ? 'var(--foreground)' : `#${hex}`
 }
 
+const PART = 'inline-flex items-center gap-[5px]'
+const LABELLED = 'rounded-full border border-[var(--c-3a3a3a)] py-[3px] pr-[9px] pl-[7px] text-xs text-[var(--c-c9c9c4)]'
+
 // How many logos a compact row shows (brands, plus one "aws" badge), so the layout can leave room.
-export default function TechIcons({ tech, size = 12, labels = false }: { tech?: Tech; size?: number; labels?: boolean }): JSX.Element | null {
+export default function TechIcons({ tech, size = 12, labels = false, className }: { tech?: Tech; size?: number; labels?: boolean; className?: string }): JSX.Element | null {
   if (!tech) return null
   const Type = tech.type ? (TYPE_ICON[tech.type] ?? Box) : undefined
   const parts: { key: string; label: string; icon: JSX.Element }[] = []
@@ -136,27 +152,27 @@ export default function TechIcons({ tech, size = 12, labels = false }: { tech?: 
       key: s,
       label: aws && s !== 'AWS' && !s.startsWith('AWS') ? `AWS ${s}` : s,
       icon: aws ? (
-        <img src={aws} width={size} height={size} alt="" className="aws-icon" />
+        <img src={aws} width={size} height={size} alt="" className="block rounded-[2px]" />
       ) : b ? (
         <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
           <path d={b.path} fill={fill(b.hex)} />
         </svg>
       ) : (
-        <span className="tech-text">{s}</span>
+        <span className="text-[9px] leading-none font-semibold text-[var(--c-c9c9c4)]">{s}</span>
       )
     })
   }
   const title = [tech.type, ...tech.stack].filter(Boolean).join(' · ')
   return (
-    <span className={`tech-icons${labels ? ' labelled' : ''}`} title={title} aria-label={title}>
+    <span className={cn('inline-flex items-center gap-1.5', labels ? 'flex-wrap leading-none' : 'leading-[0]', className)} title={title} aria-label={title}>
       {Type && (
-        <span className="tech-part type">
+        <span className={cn(PART, 'text-[var(--c-c9c9c4)]', labels && cn(LABELLED, 'border-lime-dim text-lime'))}>
           <Type size={size} strokeWidth={2} aria-hidden="true" />
           {labels && <span>{tech.type}</span>}
         </span>
       )}
       {parts.map((p) => (
-        <span key={p.key} className="tech-part">
+        <span key={p.key} className={cn(PART, labels && LABELLED)}>
           {p.icon}
           {labels && p.icon.type !== 'span' && <span>{p.label}</span>}
         </span>
@@ -170,8 +186,10 @@ export default function TechIcons({ tech, size = 12, labels = false }: { tech?: 
 export function MainIcon({ tech, size = 28 }: { tech?: Tech; size?: number }): JSX.Element {
   const stack = tech?.stack ?? []
   const aws = stack.find((s) => AWS[s] && s !== 'AWS') ?? stack.find((s) => AWS[s])
-  if (aws) return <img src={AWS[aws]} width={size} height={size} alt="" className="aws-icon" />
-  const brand = stack.find((s) => BRAND[s] && !['Next.js', 'React', 'Vite'].includes(s)) ?? stack.find((s) => BRAND[s])
+  if (aws) return <img src={AWS[aws]} width={size} height={size} alt="" className="block rounded-[2px]" />
+  // a specific service first, then a framework, and the host it runs on last (a deployment shows its host)
+  const HOSTS = ['Vercel', 'Netlify', 'Fly.io', 'Render', 'Google Cloud']
+  const brand = stack.find((s) => BRAND[s] && !['Next.js', 'React', 'Vite', ...HOSTS].includes(s)) ?? stack.find((s) => BRAND[s] && !HOSTS.includes(s)) ?? stack.find((s) => BRAND[s])
   if (brand)
     return (
       <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">

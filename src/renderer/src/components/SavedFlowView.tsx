@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Background, BackgroundVariant, Panel, ReactFlow, ReactFlowProvider, useReactFlow, type Edge as RFEdge, type Node } from '@xyflow/react'
+import { Background, BackgroundVariant, ReactFlow, ReactFlowProvider, useReactFlow, type Edge as RFEdge, type Node } from '@xyflow/react'
 import type { ProjectConfig, Snapshot, Surface } from '../../../shared/types'
 import { LINK_KINDS, LINK_TIMINGS } from '../../../shared/types'
 import { flowNodes, type SavedFlow } from '../../../shared/flows'
@@ -7,6 +7,11 @@ import { NODE_H, NODE_W, place, type ArchItem, type ArchLine, type Direction, ty
 import { archNodeTypes, type ArchCtx } from '../flow/archNodes'
 import { edgeTypes, type FlowEdgeT } from '../flow/nodes'
 import { Star } from './FlowsPage'
+import { ArrowDown, ArrowLeft, ArrowRight, ChevronRight, Maximize, Sparkles, Trash2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+import { BarIcon, BarSep, Canvas, KeyLine, LevelBar, MapBar, MapControls, MapTool, Waiting } from '../flow/chrome'
+import { Chip, Pane, PaneBlock, PaneHead, PaneSub, PaneTitle } from './pane'
 
 interface Props {
   flow: SavedFlow
@@ -137,7 +142,8 @@ function Inner({ flow: f, snapshot, project, onClose, onDeleted, onFavorite, onS
     return () => window.removeEventListener('keydown', onKey)
   }, [f.steps.length])
 
-  const ctx: ArchCtx = useMemo(() => ({ dir, selected: node, canOpen: () => false, onOpenGroup: () => undefined, onCloseBox: () => undefined }), [dir, node])
+  // A flow is about the steps: its nodes have no extension rows.
+  const ctx: ArchCtx = useMemo(() => ({ dir, selected: node, slots: [], canOpen: () => false, onOpenGroup: () => undefined, onCloseBox: () => undefined }), [dir, node])
   const nodes: Node[] = useMemo(
     () =>
       (laid?.items ?? []).map((i) => ({
@@ -190,33 +196,34 @@ function Inner({ flow: f, snapshot, project, onClose, onDeleted, onFavorite, onS
   }
 
   return (
-    <div className="schema-view">
-      <div className="schema-bar">
-        <button type="button" className="crumb" onClick={onClose}>
-          ← Saved flows
-        </button>
-        <span aria-hidden="true">›</span>
+    <div className="flex min-w-0 flex-col">
+      <LevelBar>
+        <Button variant="ghost" size="sm" className="-ml-2 text-lime hover:text-lime" onClick={onClose}>
+          <ArrowLeft /> Saved flows
+        </Button>
+        <ChevronRight className="size-3.5 text-[var(--c-555555)]" aria-hidden="true" />
         <b>{f.title}</b>
         {!f.draft && <Star on={!!f.favorite} onClick={() => onFavorite(!f.favorite)} />}
-        <span className="muted">
-          · {f.steps.length} steps across {surfaces.length} nodes · updated {new Date(f.updatedAt).toLocaleString()}
+        <span className="text-xs">
+          {f.steps.length} steps across {surfaces.length} nodes · updated {new Date(f.updatedAt).toLocaleString()}
         </span>
-      </div>
+      </LevelBar>
       {f.draft && (
-        <div className="fs-draft">
-          <span>
-            <b>Not saved.</b> Claude showed this flow on the fly. Save it to keep it in Saved flows.
+        <div className="flex items-center gap-2.5 border-b border-lime-dim/60 bg-lime-bg px-4 py-2 text-[13px]">
+          <Sparkles className="size-4 shrink-0 text-lime" />
+          <span className="flex-1">
+            <b className="font-semibold">Not saved.</b> Claude showed this flow on the fly. Save it to keep it in Saved flows.
           </span>
-          <button type="button" className="btn primary" onClick={onSaveDraft}>
+          <Button size="sm" onClick={onSaveDraft}>
             Save flow
-          </button>
-          <button type="button" className="btn" onClick={onDiscardDraft}>
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onDiscardDraft}>
             Discard
-          </button>
+          </Button>
         </div>
       )}
-      <div className="schema-body">
-        <div className={`flow arch saved-flow${bright ? ' lit' : ''}`}>
+      <div className="flex min-h-0 flex-1">
+        <Canvas className={cn('arch saved-flow flex-1', bright && 'lit')}>
           {dimCss && <style>{dimCss}</style>}
           <ReactFlow
             nodes={nodes}
@@ -233,92 +240,90 @@ function Inner({ flow: f, snapshot, project, onClose, onDeleted, onFavorite, onS
             onEdgeClick={(_, e) => go(Number(e.id.slice(5)))}
             onPaneClick={() => go(null)}
           >
-            <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#222" />
-            <Panel position="top-left" className="flow-bar">
-              <button
-                type="button"
-                className="bar-icon"
-                onClick={flipDir}
-                title={dir === 'RIGHT' ? 'Left to right: switch to top to bottom' : 'Top to bottom: switch to left to right'}
-                aria-label="Flow direction"
-              >
-                {dir === 'RIGHT' ? '→' : '↓'}
-              </button>
-              <span aria-hidden="true">·</span>
-              <span className="bar-key">
-                <i className="key-line real" /> on the map
-              </span>
-              <span className="bar-key">
-                <i className="key-line mocked" /> not a line on the map yet
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="muted">⚡ real time · ⇢ async · ⏱ batch</span>
-            </Panel>
-            <Panel position="bottom-left" className="flow-controls">
-              <div className="map-tools">
-                <button type="button" onClick={fitAll} aria-label="Fit to screen" title="Fit to screen">
-                  ⤢
-                </button>
-              </div>
-              <span className="flow-hint">← → steps through the flow, following each step · click a line for its step, a node for its part · Esc shows it all</span>
-            </Panel>
+            <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--c-222222)" />
+            <MapBar>
+              <BarIcon onClick={flipDir} title={dir === 'RIGHT' ? 'Left to right: switch to top to bottom' : 'Top to bottom: switch to left to right'} aria-label="Flow direction">
+                {dir === 'RIGHT' ? <ArrowRight /> : <ArrowDown />}
+              </BarIcon>
+              <BarSep />
+              <KeyLine tone="real">on the map</KeyLine>
+              <KeyLine tone="mocked">not a line on the map yet</KeyLine>
+              <BarSep />
+              <span>⚡ real time · ⇢ async · ⏱ batch</span>
+            </MapBar>
+            <MapControls
+              tools={
+                <MapTool onClick={fitAll} aria-label="Fit to screen" title="Fit to screen">
+                  <Maximize />
+                </MapTool>
+              }
+              help={{ title: 'A saved flow', items: ['← and → step through the flow, one step at a time.', 'Click a line for its step, or a node for its part.', 'Esc shows it all again.', 'Scroll to zoom; drag the background to move around.'] }}
+            />
           </ReactFlow>
-          {!laid && <div className="arch-wait muted">Laying out…</div>}
-        </div>
+          {!laid && <Waiting />}
+        </Canvas>
 
-        <aside className="detail table-panel flow-panel">
-          <div className="detail-head">
-            <span className="detail-eyebrow">Flow</span>
-            <h2>{f.title}</h2>
-            {f.summary && <p className="blurb">{f.summary}</p>}
-          </div>
-          <div className="fs-nav">
-            <button type="button" className="btn" disabled={step === 0} onClick={() => go(step === null ? 0 : step - 1)}>
-              ← Back
-            </button>
-            <span className="muted">{step === null ? 'The whole flow' : `Step ${step + 1} of ${f.steps.length}`}</span>
-            <button type="button" className="btn" disabled={step === f.steps.length - 1} onClick={() => go(step === null ? 0 : step + 1)}>
-              {step === null ? 'Start →' : 'Next →'}
-            </button>
+        <Pane className="w-[400px] flex-none">
+          <PaneHead eyebrow="Flow" title={<PaneTitle>{f.title}</PaneTitle>}>
+            {f.summary && <p className="text-[13px] leading-relaxed text-text-2">{f.summary}</p>}
+          </PaneHead>
+          <div className="flex items-center justify-between gap-2">
+            <Button variant="outline" size="sm" disabled={step === 0} onClick={() => go(step === null ? 0 : step - 1)}>
+              <ArrowLeft /> Back
+            </Button>
+            <span className="text-xs text-muted-foreground tabular-nums">{step === null ? 'The whole flow' : `Step ${step + 1} of ${f.steps.length}`}</span>
+            <Button variant={step === null ? 'default' : 'outline'} size="sm" disabled={step === f.steps.length - 1} onClick={() => go(step === null ? 0 : step + 1)}>
+              {step === null ? 'Start' : 'Next'} <ArrowRight />
+            </Button>
           </div>
 
           {cur && <StepDetail s={cur} n={step! + 1} nameOf={nameOf} parentName={parentName} onMap={onMap.has(`${cur.from}>${cur.to}`)} notes={f.notes} onNode={(id) => (setNode(id), setStep(null))} />}
           {!cur && node && (
-            <section className="pl-section">
-              <h3>{nameOf(node)}</h3>
-              {parentName.get(node) && <span className="muted small">Inside {parentName.get(node)}</span>}
-              {f.notes?.[node] && <p className="blurb">{f.notes[node]}</p>}
-            </section>
+            <PaneBlock title={nameOf(node)}>
+              {parentName.get(node) && <PaneSub>Inside {parentName.get(node)}</PaneSub>}
+              {f.notes?.[node] && <p className="text-[13px] leading-relaxed text-text-2">{f.notes[node]}</p>}
+            </PaneBlock>
           )}
 
-          <section className="pl-section">
-            <h3>Steps</h3>
-            <ol className="fs-steps">
-              {f.steps.map((s, i) => (
-                <li key={i}>
-                  <button type="button" className={`fs-step${step === i ? ' on' : ''}${node && (s.from === node || s.to === node) ? ' near' : ''}`} onClick={() => go(step === i ? null : i)}>
-                    <span className="fs-n">{i + 1}</span>
-                    <span className="fs-text">
-                      <b>{s.label}</b>
-                      <span className="muted small">
-                        {nameOf(s.from)} → {nameOf(s.to)}
-                        {s.timing ? ` · ${TIMING_MARK[s.timing]}` : ''}
+          <PaneBlock title="Steps" meta={f.steps.length}>
+            <ol className="flex flex-col gap-1">
+              {f.steps.map((s, i) => {
+                const on = step === i
+                const near = !!node && (s.from === node || s.to === node)
+                return (
+                  <li key={i}>
+                    <button
+                      type="button"
+                      className={cn(
+                        'flex w-full cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--c-222222)] bg-[var(--c-111111)] px-2.5 py-2 text-left transition-colors outline-none hover:border-[var(--c-3a3a3a)] focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                        near && 'border-lime-dim/70',
+                        on && 'border-lime bg-[var(--c-141a0a)] hover:border-lime'
+                      )}
+                      onClick={() => go(on ? null : i)}
+                    >
+                      <span className={cn('grid size-5 flex-none place-items-center rounded-full bg-[var(--c-1d2410)] text-[11px] font-bold text-lime', on && 'bg-lime text-primary-foreground')}>{i + 1}</span>
+                      <span className="flex min-w-0 flex-col gap-px text-[12.5px]">
+                        <b className="font-semibold">{s.label}</b>
+                        <span className="text-[11px] text-muted-foreground">
+                          {nameOf(s.from)} → {nameOf(s.to)}
+                          {s.timing ? ` · ${TIMING_MARK[s.timing]}` : ''}
+                        </span>
                       </span>
-                    </span>
-                  </button>
-                </li>
-              ))}
+                    </button>
+                  </li>
+                )
+              })}
             </ol>
-          </section>
-          <div className="fs-foot">
-            <span className="muted small">{f.draft ? 'Shown by Claude with show_flow, not saved.' : 'Made by Claude with save_flow. Ask it to change the flow, or for another.'}</span>
+          </PaneBlock>
+          <div className="mt-auto flex items-center justify-between gap-2.5 border-t pt-3">
+            <span className="text-[11px] leading-relaxed text-muted-foreground">{f.draft ? 'Shown by Claude with show_flow, not saved.' : 'Made by Claude with save_flow. Ask it to change the flow, or for another.'}</span>
             {!f.draft && (
-              <button type="button" className={`btn danger-btn${confirm ? ' armed' : ''}`} onClick={() => void remove()} onBlur={() => setConfirm(false)}>
-                {confirm ? 'Delete it' : 'Delete flow'}
-              </button>
+              <Button variant="destructive" size="sm" className={cn('shrink-0', !confirm && 'border-[var(--c-4a2723)] bg-transparent')} onClick={() => void remove()} onBlur={() => setConfirm(false)}>
+                <Trash2 /> {confirm ? 'Delete it' : 'Delete flow'}
+              </Button>
             )}
           </div>
-        </aside>
+        </Pane>
       </div>
     </div>
   )
@@ -342,38 +347,38 @@ function StepDetail({
   onNode: (id: string) => void
 }): JSX.Element {
   const end = (id: string): JSX.Element => (
-    <button type="button" className="link-btn" onClick={() => onNode(id)} title={parentName.get(id) ? `Inside ${parentName.get(id)}` : undefined}>
+    <button type="button" className="cursor-pointer font-medium text-foreground underline-offset-4 outline-none hover:text-lime hover:underline focus-visible:text-lime" onClick={() => onNode(id)} title={parentName.get(id) ? `Inside ${parentName.get(id)}` : undefined}>
       {nameOf(id)}
     </button>
   )
   return (
-    <section className="pl-section fs-detail">
-      <h3>
-        Step {n}: {s.label}
+    <section className="flex flex-col gap-2 rounded-xl border border-lime-dim/50 bg-[var(--c-10140a)] p-3">
+      <h3 className="text-[13.5px] font-semibold">
+        <span className="text-lime">Step {n}</span> · {s.label}
       </h3>
-      <div className="fs-ends">
-        {end(s.from)} <span aria-hidden="true">→</span> {end(s.to)}
+      <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
+        {end(s.from)} <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden="true" /> {end(s.to)}
       </div>
-      <div className="tech-chips">
-        {s.kind && <span className="pl-chip">{LINK_KINDS.find((k) => k.id === s.kind)?.label ?? s.kind}</span>}
+      <div className="flex flex-wrap gap-1.5">
+        {s.kind && <Chip>{LINK_KINDS.find((k) => k.id === s.kind)?.label ?? s.kind}</Chip>}
         {s.timing && (
-          <span className="pl-chip">
+          <Chip>
             {TIMING_MARK[s.timing]} {LINK_TIMINGS.find((t) => t.id === s.timing)?.label ?? s.timing}
-          </span>
+          </Chip>
         )}
-        {!onMap && <span className="pl-chip mocked">not a line on the map</span>}
+        {!onMap && <Chip tone="mocked">not a line on the map</Chip>}
       </div>
-      {s.detail && <p className="blurb">{s.detail}</p>}
+      {s.detail && <p className="text-[13px] leading-relaxed text-text-2">{s.detail}</p>}
       {s.data && (
-        <p className="small">
-          <span className="prop-label">Moves</span> {s.data}
+        <p className="text-xs">
+          <span className="mr-1 text-[11px] tracking-[0.06em] text-muted-foreground uppercase">Moves</span> {s.data}
         </p>
       )}
-      {s.source && <p className="mono small muted fs-source">{s.source}</p>}
+      {s.source && <p className="font-mono text-[11px] [overflow-wrap:anywhere] text-muted-foreground">{s.source}</p>}
       {[s.from, s.to].map((id) =>
         notes?.[id] ? (
-          <p key={id} className="small fs-note">
-            <b>{nameOf(id)}</b>: {notes[id]}
+          <p key={id} className="text-xs leading-relaxed text-text-2">
+            <b className="font-semibold text-foreground">{nameOf(id)}</b>: {notes[id]}
           </p>
         ) : null
       )}

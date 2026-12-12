@@ -12,7 +12,7 @@ export function patchSnapshot(snap: Snapshot, config: ProjectConfig): Snapshot {
     .map((c): Surface => {
       const s = known.get(c.id)
       const audience = c.audience ?? (c.layer === 'public' ? (s?.audience ?? 'team') : undefined)
-      if (!s) return { id: c.id, name: c.name, layer: c.layer, audience, blurb: c.blurb, tech: c.tech, tests: {}, files: {}, specs: [] }
+      if (!s) return { id: c.id, name: c.name, layer: c.layer, audience, blurb: c.blurb, tech: c.tech }
       return { ...s, name: c.name, layer: c.layer, audience, tech: c.tech }
     })
     .sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))

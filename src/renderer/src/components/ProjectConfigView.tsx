@@ -1,3 +1,7 @@
+import { environmentsOf } from '../../../shared/environments'
+import ExtensionsDirectory from './ExtensionsDirectory'
+import EnvironmentsEditor from './EnvironmentsEditor'
+import DeploymentsEditor from './DeploymentsEditor'
 import { useEffect, useMemo, useState } from 'react'
 import { ExternalLink, Minus, Plus, X } from 'lucide-react'
 import WorkspacePanel from './WorkspacePanel'
@@ -12,13 +16,16 @@ import { Textarea } from '@/components/ui/textarea'
 import type { Kind, KindRule, LayerId, ProjectConfig, SectionConfig, Tech } from '../../../shared/types'
 import { KIND_LABEL, KINDS, LAYER_NAME, LAYERS } from '../../../shared/types'
 import TechPicker from './TechPicker'
+import { plural } from '../util'
+import type { SnapshotExtensions } from '../../../shared/extensions'
 
-type Tab = 'general' | 'sections' | 'kinds' | 'json'
+type Tab = 'general' | 'sections' | 'kinds' | 'environments' | 'deployments' | 'extensions' | 'json'
 
 interface Props {
   project: ProjectConfig
   onSaved: (config: ProjectConfig) => void
   onDeleted: () => void
+  configure?: { plugin: string; at: number } | null // open the Extensions tab at this plugin's Configure
 }
 
 const list = (s: string): string[] =>
@@ -30,8 +37,9 @@ const list = (s: string): string[] =>
 // The open workspace: its file, repos and versions (WorkspacePanel), and its nodes, test rules and JSON.
 // Saved to the workspace's levels (shared/workspace.ts): edits here are hand edits, kept apart from what
 // was mapped from the code.
-export default function ProjectConfigView({ project, onSaved, onDeleted }: Props): JSX.Element {
-  const [tab, setTab] = useState<Tab>('general')
+export default function ProjectConfigView({ project, onSaved, onDeleted, configure }: Props): JSX.Element {
+  const [tab, setTab] = useState<Tab>(configure ? 'extensions' : 'general')
+  useEffect(() => void (configure && setTab('extensions')), [configure])
   const [draft, setDraft] = useState<ProjectConfig>(project)
   const [json, setJson] = useState('')
   const [busy, setBusy] = useState(false)
@@ -41,10 +49,12 @@ export default function ProjectConfigView({ project, onSaved, onDeleted }: Props
 
   // The read's guesses at what each section is, offered in the picker.
   const [guesses, setGuesses] = useState<Record<string, Tech>>({})
+  const [lastRead, setLastRead] = useState<SnapshotExtensions | undefined>()
   useEffect(() => {
     void window.floodlight.getSnapshot().then(({ snapshot }) => {
       if (snapshot?.project !== project.id) return
       setGuesses(Object.fromEntries(snapshot.surfaces.filter((x) => x.techGuess).map((x) => [x.id, x.techGuess!])))
+      setLastRead(snapshot.ext)
     })
   }, [project.id])
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(project), [draft, project])
@@ -81,7 +91,6 @@ export default function ProjectConfigView({ project, onSaved, onDeleted }: Props
   const setRule = (i: number, patch: Partial<KindRule>): void => setDraft((d) => ({ ...d, kindRules: d.kindRules.map((r, j) => (j === i ? { ...r, ...patch } : r)) }))
   const removeRule = (i: number): void => setDraft((d) => ({ ...d, kindRules: d.kindRules.filter((_, j) => j !== i) }))
   const addRule = (): void => setDraft((d) => ({ ...d, kindRules: [...d.kindRules, { path: '', kind: 'smoke' }] }))
-
   const onMap = draft.sections.filter((s) => s.enabled)
   const more = draft.sections.filter((s) => !s.enabled)
   const moreGroups = [...new Set(more.map((s) => s.group ?? LAYER_NAME[s.layer]))]
@@ -90,11 +99,14 @@ export default function ProjectConfigView({ project, onSaved, onDeleted }: Props
     ['general', 'General'],
     ['sections', `Sections · ${onMap.length}`],
     ['kinds', 'Test kinds'],
+    ['environments', 'Environments'],
+    ['deployments', `Deployments${draft.deployments?.length ? ` · ${draft.deployments.length}` : ''}`],
+    ['extensions', 'Extensions'],
     ['json', 'JSON']
   ]
 
   return (
-    <main data-tw className="flex min-h-0 min-w-0 flex-col">
+    <main className="flex min-h-0 min-w-0 flex-col">
       <PageHeader
         title={draft.name}
         actions={
@@ -263,6 +275,42 @@ export default function ProjectConfigView({ project, onSaved, onDeleted }: Props
             </Section>
           </TabsContent>
 
+          <TabsContent value="environments" className="flex flex-col gap-9">
+            <EnvironmentsEditor
+              environments={environmentsOf(draft.environments)}
+              leftOut={(id) => draft.sections.filter((c) => c.notIn?.includes(id)).length}
+              onChange={(environments) =>
+                setDraft((d) => {
+                  // an environment removed: nothing is left out of it any more
+                  const ids = new Set(environments.map((e) => e.id))
+                  const keep = <T extends { notIn?: string[] }>(x: T): T => {
+                    const notIn = x.notIn?.filter((n) => ids.has(n))
+                    return { ...x, notIn: notIn?.length ? notIn : undefined }
+                  }
+                  return { ...d, environments, sections: d.sections.map(keep), edges: d.edges.map(keep) }
+                })
+              }
+            />
+          </TabsContent>
+
+          <TabsContent value="deployments" className="flex flex-col gap-9">
+            <DeploymentsEditor project={draft} environments={environmentsOf(draft.environments)} onChange={setDraft} />
+          </TabsContent>
+
+          <TabsContent value="extensions" className="flex flex-col gap-9">
+            <ExtensionsDirectory
+              focus={configure}
+              value={draft.extensions}
+              onChange={(extensions) => setDraft((d) => ({ ...d, extensions }))}
+              stat={(id) => {
+                const f = lastRead?.testing?.frameworks.find((x) => x.id === id)
+                if (f) return `Last read: ${plural(f.tests, 'test')} in ${plural(f.files, 'file')}`
+                if (id === 'pages' && lastRead?.pages) return `Last read: ${plural(lastRead.pages.pages, 'page')}, ${plural(lastRead.pages.apis, 'API route')}`
+                return undefined
+              }}
+            />
+          </TabsContent>
+
           <TabsContent value="json">
             <Section
               title="JSON"
@@ -295,7 +343,7 @@ function SectionRow({ s, guess, onChange, onRemove, onHide }: { s: SectionConfig
           </option>
         ))}
       </NativeSelect>
-      <div className="flex min-w-0 items-center rounded-md border border-input bg-[#0e0e0e] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
+      <div className="flex min-w-0 items-center rounded-md border border-input bg-[var(--c-0e0e0e)] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
         <span className="shrink-0 border-r border-input px-2 text-[10.5px] tracking-wide text-muted-foreground uppercase">{byImport ? 'packages' : 'folders'}</span>
         <input
           className="h-8 min-w-0 flex-1 bg-transparent px-2 font-mono text-xs outline-none placeholder:text-muted-foreground"

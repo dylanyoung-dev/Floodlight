@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
 // A segmented control: the options side by side, the chosen one lit.
 function ToggleGroup({ className, children, ...props }: React.ComponentProps<typeof ToggleGroupPrimitive.Root>): React.JSX.Element {
   return (
-    <ToggleGroupPrimitive.Root data-slot="toggle-group" className={cn('inline-flex w-fit items-center gap-0.5 rounded-md border border-input bg-[#0e0e0e] p-0.5', className)} {...props}>
+    <ToggleGroupPrimitive.Root data-slot="toggle-group" className={cn('inline-flex w-fit items-center gap-0.5 rounded-md border border-input bg-[var(--c-0e0e0e)] p-0.5', className)} {...props}>
       {children}
     </ToggleGroupPrimitive.Root>
   )

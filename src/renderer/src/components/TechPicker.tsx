@@ -2,10 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import type { Tech } from '../../../shared/types'
 import { TECH_SERVICES, TECH_TYPES } from '../../../shared/types'
 import TechIcons from '../flow/TechIcons'
+import { ChevronDown, Sparkles, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
+import { cn } from '@/lib/utils'
 
 // What a section is: one type and any number of services, chosen here; the map shows their icons.
 // The read's guess is offered, never applied by itself.
-export default function TechPicker({ value, guess, onChange }: { value?: Tech; guess?: Tech; onChange: (t: Tech | undefined) => void }): JSX.Element {
+// `inline`: opens in place, pushing what's below it down (in the right pane); otherwise it floats.
+export default function TechPicker({ value, guess, onChange, inline }: { value?: Tech; guess?: Tech; onChange: (t: Tech | undefined) => void; inline?: boolean }): JSX.Element {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -36,57 +42,83 @@ export default function TechPicker({ value, guess, onChange }: { value?: Tech; g
     setTyped('')
   }
 
+  const option = (on: boolean): string =>
+    cn(
+      'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--c-2f2f2f)] pr-2.5 pl-2 text-xs text-[var(--c-b8b8b2)] transition-colors outline-none hover:border-[var(--c-555555)] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50',
+      on && 'border-lime-dim bg-[var(--c-1b2010)] text-foreground'
+    )
+  const label = 'pt-1 text-[11px] tracking-[0.06em] text-muted-foreground uppercase'
+
   return (
-    <div className="tech-picker" ref={box}>
-      <button type="button" className={`tech-picker-btn${value ? '' : ' empty'}${offer && !value ? ' has-guess' : ''}`} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+    <div className={cn('min-w-0', !inline && 'relative')} ref={box}>
+      <button
+        type="button"
+        className={cn(
+          'flex h-8 w-full cursor-pointer items-center gap-2 rounded-md border border-input bg-[var(--c-0e0e0e)] px-2.5 text-left text-xs shadow-xs transition-[color,box-shadow,border-color] outline-none hover:border-[var(--c-444444)] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
+          !value && 'text-[var(--c-77776f)]',
+          open && 'border-ring'
+        )}
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+      >
         {value ? <TechIcons tech={value} size={14} /> : <span>Choose…</span>}
-        {value?.type && <span className="tech-picker-type">{value.type}</span>}
-        {offer && !value && <span className="tech-picker-hint" title="Floodlight has a suggestion">•</span>}
+        {value?.type && <span className="truncate text-muted-2">{value.type}</span>}
+        {offer && !value && <span className="size-1.5 rounded-full bg-lime" title="Floodlight has a suggestion" />}
+        <ChevronDown className={cn('ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
       </button>
       {open && (
-        <div className="tech-pop" role="dialog" aria-label="What it is">
+        <div
+          role="dialog"
+          aria-label="What it is"
+          className={cn(
+            'flex flex-col gap-3 rounded-xl border border-[var(--c-333333)] bg-popover p-3.5',
+            inline ? 'mt-2' : 'absolute top-9 right-0 z-50 max-h-[70vh] w-[460px] overflow-auto shadow-[0_16px_40px_rgba(0,0,0,0.6)] animate-in fade-in zoom-in-95'
+          )}
+        >
           {offer && (
-            <div className="tech-guess">
-              <span className="muted small">Looks like</span>
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--c-3a4a1a)] bg-[var(--c-1b2010)] px-2.5 py-2">
+              <Sparkles className="size-3.5 text-lime" />
+              <span className="text-[11px] text-muted-foreground">Looks like</span>
               <TechIcons tech={offer} size={13} labels />
-              <button type="button" className="btn small-btn" onClick={() => set(offer)}>
+              <Button size="sm" variant="outline" className="ml-auto" onClick={() => set(offer)}>
                 Use this
-              </button>
+              </Button>
             </div>
           )}
-          <label className="tech-row">
-            <span className="tech-row-label">Type</span>
-            <select className="input" value={value?.type ?? ''} onChange={(e) => set({ stack, ...(e.target.value ? { type: e.target.value } : {}) })}>
+          <label className="grid grid-cols-[84px_1fr] items-start gap-2.5">
+            <span className={label}>Type</span>
+            <NativeSelect className="w-full" value={value?.type ?? ''} onChange={(e) => set({ stack, ...(e.target.value ? { type: e.target.value } : {}) })}>
               <option value="">None</option>
               {TECH_TYPES.map((t) => (
                 <option key={t}>{t}</option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           {TECH_SERVICES.map((g) => (
-            <div key={g.group} className="tech-row">
-              <span className="tech-row-label">{g.group}</span>
-              <div className="tech-options">
+            <div key={g.group} className="grid grid-cols-[84px_1fr] items-start gap-2.5">
+              <span className={label}>{g.group}</span>
+              <div className="flex flex-wrap gap-1.5">
                 {g.items.map((s) => (
-                  <button key={s} type="button" className={`tech-option${stack.includes(s) ? ' on' : ''}`} onClick={() => toggle(s)} aria-pressed={stack.includes(s)}>
-                    <TechIcons tech={{ stack: [s] }} size={13} />
+                  <button key={s} type="button" className={option(stack.includes(s))} onClick={() => toggle(s)} aria-pressed={stack.includes(s)}>
+                    <TechIcons tech={{ stack: [s] }} size={13} className="empty:hidden" />
                     {s}
                   </button>
                 ))}
               </div>
             </div>
           ))}
-          <div className="tech-row">
-            <span className="tech-row-label">Other</span>
-            <div className="tech-options">
+          <div className="grid grid-cols-[84px_1fr] items-start gap-2.5">
+            <span className={label}>Other</span>
+            <div className="flex flex-wrap items-center gap-1.5">
               {other.map((x) => (
-                <button key={x} type="button" className="tech-option on" onClick={() => toggle(x)} aria-pressed title="Click to remove">
-                  <TechIcons tech={{ stack: [x] }} size={13} />
-                  {x} ×
+                <button key={x} type="button" className={option(true)} onClick={() => toggle(x)} aria-pressed title="Click to remove">
+                  <TechIcons tech={{ stack: [x] }} size={13} className="empty:hidden" />
+                  {x}
+                  <X className="size-3 text-muted-foreground" />
                 </button>
               ))}
-              <input
-                className="input tech-other"
+              <Input
+                className="h-6 w-[150px] rounded-full px-2.5 text-xs"
                 placeholder="Add a service…"
                 value={typed}
                 onChange={(e) => setTyped(e.target.value)}
@@ -99,13 +131,13 @@ export default function TechPicker({ value, guess, onChange }: { value?: Tech; g
               />
             </div>
           </div>
-          <div className="tech-pop-foot">
-            <button type="button" className="link-btn" onClick={() => onChange(undefined)} disabled={!value}>
+          <div className="flex items-center justify-between border-t border-[var(--c-262626)] pt-3">
+            <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => onChange(undefined)} disabled={!value}>
               Clear
-            </button>
-            <button type="button" className="btn small-btn" onClick={() => setOpen(false)}>
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setOpen(false)}>
               Done
-            </button>
+            </Button>
           </div>
         </div>
       )}

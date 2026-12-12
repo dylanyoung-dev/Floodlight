@@ -1,40 +1,48 @@
-/* Tailwind and shadcn, with Floodlight's "Graphite and lime" theme. Dark only.
-   Layer order: Tailwind's reset, then the older hand-written styles (styles.css, kept for the map
-   canvases and anything not moved yet), then shadcn components and utilities, which win over both. */
-@layer theme, base, legacy, components, utilities;
+/* Tailwind and shadcn, with Floodlight's "Graphite and lime" theme, dark or light (the html element's
+   .light class, from Settings → Appearance). Colors written in components are variables from theme.css
+   (scripts/theme-colors.mjs); the main surfaces are set for light here.
+   Layer order: Tailwind's reset, then React Flow's own stylesheet and the canvas rules on top of it
+   (flow/flow.css: only React Flow's elements), then components and utilities, which win over both. */
+@layer theme, base, vendor, canvas, components, utilities;
 @import 'tailwindcss';
+@import '@xyflow/react/dist/style.css' layer(vendor);
 @import 'tw-animate-css';
-@import './styles.css' layer(legacy);
+@import './flow/flow.css' layer(canvas);
+@import './theme.css';
+@import './light.css';
 
 @custom-variant dark (&:is(.dark *));
 
 :root {
+  color-scheme: dark;
+  --wco: 0px; /* the window buttons' width, measured in main.tsx */
   --radius: 8px;
-  --background: #0a0a0a;
-  --foreground: #f2f2f0;
-  --card: #121212;
-  --card-foreground: #f2f2f0;
-  --popover: #161616;
-  --popover-foreground: #f2f2f0;
-  --primary: #c8f250;
-  --primary-foreground: #0e1400;
-  --secondary: #1f1f1f;
-  --secondary-foreground: #f2f2f0;
-  --accent: #1f1f1f;
-  --accent-foreground: #f2f2f0;
-  --destructive: #ff7a6b;
-  --border: #242424;
-  --input: #2c2c2c;
-  --ring: #6f8530;
-  --sidebar: #070707;
-  --sidebar-foreground: #cfcfcb;
-  --sidebar-primary: #c8f250;
-  --sidebar-primary-foreground: #0e1400;
-  --sidebar-accent: #1a1a1a;
-  --sidebar-accent-foreground: #f2f2f0;
-  --sidebar-border: #242424;
-  --sidebar-ring: #6f8530;
+  --background: var(--c-0a0a0a);
+  --foreground: var(--c-f2f2f0);
+  --card: var(--c-121212);
+  --card-foreground: var(--c-f2f2f0);
+  --popover: var(--c-161616);
+  --popover-foreground: var(--c-f2f2f0);
+  --primary: var(--c-c8f250);
+  --primary-foreground: var(--c-0e1400);
+  --secondary: var(--c-1f1f1f);
+  --secondary-foreground: var(--c-f2f2f0);
+  --accent: var(--c-1f1f1f);
+  --accent-foreground: var(--c-f2f2f0);
+  --destructive: var(--c-ff7a6b);
+  --border: var(--c-242424);
+  --input: var(--c-2c2c2c);
+  --ring: var(--c-6f8530);
+  --sidebar: var(--c-070707);
+  --sidebar-foreground: var(--c-cfcfcb);
+  --sidebar-primary: var(--c-c8f250);
+  --sidebar-primary-foreground: var(--c-0e1400);
+  --sidebar-accent: var(--c-1a1a1a);
+  --sidebar-accent-foreground: var(--c-f2f2f0);
+  --sidebar-border: var(--c-242424);
+  --sidebar-ring: var(--c-6f8530);
 }
+
 
 @theme {
   /* Where the sidebar unfolds, and the layout gets its full width (see styles.css's screen sizes). */
@@ -59,8 +67,8 @@
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   /* (Not --muted: styles.css uses that name for its grey text.) */
-  --color-muted: #161616;
-  --color-muted-foreground: #8c8c87;
+  --color-muted: var(--c-161616);
+  --color-muted-foreground: var(--c-8c8c87);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -76,25 +84,20 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
   /* Floodlight's own: the lime scale and the line states */
-  --color-lime: #c8f250;
-  --color-lime-hover: #ddfb85;
-  --color-lime-dim: #6f8530;
-  --color-lime-bg: #151a08;
-  --color-mocked: #8ab4ff;
-  --color-warn: #f2b950;
-  --color-bad: #ff7a6b;
-  --color-text-2: #cfcfcb;
-  --color-muted-2: #a8a8a3;
+  --color-lime: var(--c-c8f250);
+  --color-lime-hover: var(--c-ddfb85);
+  --color-lime-dim: var(--c-6f8530);
+  --color-lime-bg: var(--c-151a08);
+  --color-mocked: var(--c-8ab4ff);
+  --color-warn: var(--c-f2b950);
+  --color-bad: var(--c-ff7a6b);
+  --color-text-2: var(--c-cfcfcb);
+  --color-muted-2: var(--c-a8a8a3);
 }
 
 @layer base {
   * { @apply border-border outline-ring/50; }
-  body { @apply bg-background text-foreground font-sans antialiased; }
-
-  /* Screens not yet moved to Tailwind were written against the browser's defaults: give those back
-     outside anything marked data-tw (a converted screen), where Tailwind's reset applies as intended. */
-  :is(h1, h2, h3, h4, h5, h6):not(:where([data-tw], [data-tw] *)) { font-size: revert; font-weight: revert; margin: revert; }
-  :is(p, ul, ol, dl, dd, blockquote, figure, pre, hr):not(:where([data-tw], [data-tw] *)) { margin: revert; }
-  :is(ul, ol):not(:where([data-tw], [data-tw] *)) { list-style: revert; padding: revert; }
-  :is(img, svg, video, canvas):not(:where([data-tw], [data-tw] *)) { display: revert; vertical-align: revert; }
+  /* 13px on body, not :root: Tailwind's rem sizes stay 16px-based. */
+  body { @apply m-0 overflow-hidden bg-background text-[13px] text-foreground font-sans antialiased; }
+  a { @apply text-lime hover:text-lime-hover; }
 }

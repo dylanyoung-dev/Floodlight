@@ -153,3 +153,80 @@ export async function openStructurePr(r: RepoRef, s: Structure, title: string, b
     await git(r.path, ['worktree', 'remove', '--force', dir]).catch(() => rmSync(dir, { recursive: true, force: true }))
   }
 }
+
+// ---- a repo mapped from its URL alone: one commit, fetched into Floodlight's own copy ----
+
+// Floodlight's copy of a repo, by its URL (the same folder for the same repo in every workspace).
+export const copyDirFor = (url: string, root: string): string => join(root, repoKey(url).replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '') || 'repo')
+
+// In plain words when git can't reach a repo. Never asks for credentials: the machine's git (its
+// credential manager, SSH keys) already has access, or it doesn't.
+function unreachable(url: string, err: Error): Error {
+  const why = err.message.replace(/^fatal:\s*/, '').trim()
+  return new Error(`Git on this machine can't reach ${url} (${why}). Floodlight uses the sign-in git already has here and never asks for one: check that \`git ls-remote ${url}\` works on this machine.`)
+}
+
+// The branch to read (its default branch when none is given) and its latest commit, asked of the remote.
+export async function latestCommit(url: string, branch?: string): Promise<{ branch: string; sha: string }> {
+  let out: string
+  try {
+    out = await exec('git', ['-c', 'credential.interactive=never', 'ls-remote', '--symref', url, branch ? `refs/heads/${branch}` : 'HEAD'], undefined, 60_000)
+  } catch (err) {
+    throw unreachable(url, err as Error)
+  }
+  const sym = /^ref: refs\/heads\/(\S+)\s+HEAD/m.exec(out)
+  const sha = /^([0-9a-f]{40})\s/m.exec(out)?.[1]
+  if (!sha) throw new Error(branch ? `${url} has no branch "${branch}".` : `${url} has no commits yet.`)
+  return { branch: branch ?? sym?.[1] ?? 'main', sha }
+}
+
+// Makes the copy hold exactly that commit, checked out: fetched by itself (no history) the first time,
+// kept for later reads. A server that won't hand out a commit by its hash gets asked for the branch's tip.
+export async function fetchCommit(url: string, sha: string, branch: string | undefined, dir: string): Promise<void> {
+  const fresh = !existsSync(join(dir, '.git'))
+  if (fresh) {
+    mkdirSync(dir, { recursive: true })
+    await git(dir, ['init', '-q'])
+  }
+  // A first fetch that fails leaves nothing behind: an empty copy would look like one that's there.
+  const fail = (err: Error): never => {
+    if (fresh) rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+    throw err
+  }
+  const has = (): Promise<boolean> => git(dir, ['cat-file', '-e', `${sha}^{commit}`]).then(() => true, () => false)
+  if (!(await has())) {
+    try {
+      await git(dir, ['fetch', '-q', '--depth', '1', '--no-tags', url, sha], 600_000)
+    } catch (first) {
+      try {
+        await git(dir, ['fetch', '-q', '--depth', '1', '--no-tags', url, branch ? `refs/heads/${branch}` : 'HEAD'], 600_000)
+      } catch {
+        fail(unreachable(url, first as Error))
+      }
+    }
+    if (!(await has())) fail(new Error(`Couldn't get commit ${sha.slice(0, 7)} of ${url}: the server only gives out its branches' latest commits, and ${branch ?? 'its default branch'} has moved on.`))
+  }
+  const head = await git(dir, ['rev-parse', '-q', '--verify', 'HEAD']).catch(() => '')
+  if (head.trim() !== sha) await git(dir, ['-c', 'advice.detachedHead=false', 'checkout', '-q', '-f', '--detach', sha], 300_000)
+}
+
+// A copy's files at its commit: the listing, and one file's text (null when it isn't there or is binary).
+export async function listFiles(dir: string, sha: string): Promise<{ path: string; size: number }[]> {
+  const out = await git(dir, ['ls-tree', '-r', '-l', '-z', sha], 120_000)
+  return out
+    .split('\0')
+    .filter(Boolean)
+    .flatMap((e) => {
+      const tab = e.indexOf('\t')
+      const [, type, , size] = e.slice(0, tab).split(/\s+/)
+      return type === 'blob' ? [{ path: e.slice(tab + 1), size: Number(size) || 0 }] : []
+    })
+}
+export async function fileAt(dir: string, sha: string, path: string): Promise<string | null> {
+  try {
+    const text = await git(dir, ['cat-file', 'blob', `${sha}:${path}`], 60_000)
+    return text.includes('\0') ? null : text
+  } catch {
+    return null
+  }
+}

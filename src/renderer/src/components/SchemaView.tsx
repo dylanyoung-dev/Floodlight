@@ -1,8 +1,15 @@
+import Musing from './Musing'
 import { useEffect, useMemo, useState } from 'react'
-import { Background, BackgroundVariant, Handle, Panel, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Edge as RFEdge, type Node, type NodeProps } from '@xyflow/react'
+import { Background, BackgroundVariant, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Edge as RFEdge, type Node, type NodeProps } from '@xyflow/react'
+import { ArrowLeft, ArrowUp, ChevronRight, Database, Maximize, Maximize2, Search } from 'lucide-react'
 import { SCHEMA_KINDS, groupId, schemaLevel, type Collection, type NodeSchema, type SchemaGroup, type Table } from '../../../shared/schema'
 import { GROUP_ROWS, HEAD_H, ROW_H, TABLE_W, layoutErd, type ErdItem, type ErdLine } from '../flow/erd'
 import { edgeTypes, type FlowEdgeT } from '../flow/nodes'
+import { BarKey, BarLink, BarSep, Canvas, LevelBar, MapBar, MapControls, MapTool, Waiting, toggleClass } from '../flow/chrome'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { cn } from '@/lib/utils'
+import { Pane, PaneBlock, PaneHead, PaneSub, PaneTitle } from './pane'
 
 interface Props {
   node: string // the node whose schema it is
@@ -28,29 +35,35 @@ export default function SchemaView({ node, name, onClose }: Props): JSX.Element 
   const kind = schema ? SCHEMA_KINDS.find((k) => k.id === schema.kind) : undefined
   const count = schema ? (schema.kind === 'relational' ? schema.tables.length : schema.collections.length) : 0
   return (
-    <div className="schema-view">
-      <div className="schema-bar">
-        <button type="button" className="crumb" onClick={onClose}>
-          ← Map
-        </button>
-        <span aria-hidden="true">›</span>
+    <div className="flex min-w-0 flex-col">
+      <LevelBar>
+        <Button variant="ghost" size="sm" className="-ml-2 text-lime hover:text-lime" onClick={onClose}>
+          <ArrowLeft /> Map
+        </Button>
+        <ChevronRight className="size-3.5 text-[var(--c-555555)]" aria-hidden="true" />
         <b>{name}</b>
-        <span aria-hidden="true">·</span>
-        <span>
+        <span className="text-xs">
           {kind ? `${kind.label} schema · ${count} ${count === 1 ? kind.noun[0] : kind.noun[1]}` : 'Schema'}
-          {schema?.source && <span className="muted"> · from {schema.source}</span>}
-          {schema?.updatedAt && <span className="muted"> · updated {new Date(schema.updatedAt).toLocaleString()}</span>}
+          {schema?.source && ` · from ${schema.source}`}
+          {schema?.updatedAt && ` · updated ${new Date(schema.updatedAt).toLocaleString()}`}
         </span>
-      </div>
+      </LevelBar>
       {schema === undefined ? (
-        <div className="schema-empty muted">Loading…</div>
+        <div className="p-12 text-[13px] text-muted-foreground">
+          <Musing />
+        </div>
       ) : schema === null ? (
-        <div className="schema-empty">
-          <h3>No schema yet</h3>
-          <p className="muted">
-            Ask Claude to read this database's schema and give it to Floodlight, e.g. “read the {name} schema from the migrations and set it with set_node_schema”. It can read SQL migrations, ORM
-            models, Terraform or a live database, and Floodlight draws whatever it sends.
-          </p>
+        <div className="grid flex-1 place-items-center p-12">
+          <div className="flex max-w-[560px] flex-col items-center gap-3 text-center">
+            <span className="flex size-11 items-center justify-center rounded-xl border bg-card text-muted-foreground">
+              <Database className="size-5" />
+            </span>
+            <h3 className="text-[15px] font-semibold">No schema yet</h3>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              Ask Claude to read this database's schema and give it to Floodlight, e.g. “read the {name} schema from the migrations and set it with set_node_schema”. It can read SQL migrations, ORM
+              models, Terraform or a live database, and Floodlight draws whatever it sends.
+            </p>
+          </div>
         </div>
       ) : schema.kind === 'relational' ? (
         <ReactFlowProvider>
@@ -63,18 +76,36 @@ export default function SchemaView({ node, name, onClose }: Props): JSX.Element 
   )
 }
 
+// PK, FK, UQ (and SK): a tiny coloured tag.
+type FlagKind = 'pk' | 'fk' | 'uq'
+const FLAG: Record<FlagKind, string> = { pk: 'bg-[var(--c-2c3a10)] text-lime', fk: 'bg-[var(--c-13233a)] text-mocked', uq: 'bg-[var(--c-2e2410)] text-warn' }
+function Flag({ kind, children }: { kind: FlagKind; children: string }): JSX.Element {
+  return <i className={cn('rounded-[3px] px-[3px] text-[9px] leading-[14px] font-bold not-italic', FLAG[kind])}>{children}</i>
+}
+function Flags({ c }: { c: Table['columns'][number] }): JSX.Element {
+  return (
+    <span className="inline-flex gap-0.5">
+      {c.pk && <Flag kind="pk">PK</Flag>}
+      {c.references && <Flag kind="fk">FK</Flag>}
+      {c.unique && !c.pk && <Flag kind="uq">UQ</Flag>}
+    </span>
+  )
+}
+const TYPE = 'max-w-[110px] truncate font-mono text-[10.5px] text-muted-2'
+const END = 'arch-end'
+
 // ---- relational: the ERD ----
 
 type TableNodeT = Node<{ table: Table; selected: boolean; match: boolean; hub?: boolean }, 'erdTable'>
 function TableNode({ data }: NodeProps<TableNodeT>): JSX.Element {
   const { table: t } = data
   return (
-    <div className={`erd-table${data.selected ? ' selected' : ''}${data.match ? ' found' : ''}${data.hub ? ' hub' : ''}`} style={{ width: TABLE_W }}>
-      <Handle type="source" position={Position.Bottom} className="arch-end" isConnectable={false} />
-      <Handle type="target" position={Position.Top} className="arch-end" isConnectable={false} />
-      <div className="erd-head" style={{ height: HEAD_H }}>
-        <b>{t.name}</b>
-        <span className="muted">
+    <div className={cn(BOX, data.hub && 'border-lime-dim', data.selected && 'border-lime', data.match && 'shadow-[0_0_0_2px_var(--c-8ab4ff)]')} style={{ width: TABLE_W }}>
+      <Handle type="source" position={Position.Bottom} className={END} isConnectable={false} />
+      <Handle type="target" position={Position.Top} className={END} isConnectable={false} />
+      <div className={HEAD} style={{ height: HEAD_H }}>
+        <b className="truncate text-lime">{t.name}</b>
+        <span className="text-[11px] text-muted-foreground">
           {data.hub ? 'hub · ' : ''}
           {t.columns.length}
         </span>
@@ -82,7 +113,7 @@ function TableNode({ data }: NodeProps<TableNodeT>): JSX.Element {
       {t.columns.map((c) => (
         <div
           key={c.name}
-          className="erd-row"
+          className={ROW}
           style={{ height: ROW_H }}
           title={[
             c.type,
@@ -94,13 +125,9 @@ function TableNode({ data }: NodeProps<TableNodeT>): JSX.Element {
             .filter(Boolean)
             .join(' · ')}
         >
-          <span className="erd-flags">
-            {c.pk && <i className="flag pk">PK</i>}
-            {c.references && <i className="flag fk">FK</i>}
-            {c.unique && !c.pk && <i className="flag uq">UQ</i>}
-          </span>
-          <span className={`erd-col${c.nullable === false || c.pk ? ' required' : ''}`}>{c.name}</span>
-          <span className="erd-type">{c.type}</span>
+          <Flags c={c} />
+          <span className={cn('truncate font-mono text-text-2', (c.nullable === false || c.pk) && 'font-semibold text-foreground')}>{c.name}</span>
+          <span className={TYPE}>{c.type}</span>
         </div>
       ))}
     </div>
@@ -112,33 +139,36 @@ type GroupNodeT = Node<{ group: SchemaGroup; selected: boolean; match: boolean; 
 function GroupNode({ data }: NodeProps<GroupNodeT>): JSX.Element {
   const g = data.group
   return (
-    <div className={`erd-table erd-group${data.selected ? ' selected' : ''}${data.match ? ' found' : ''}${data.hub ? ' hub' : ''}`} style={{ width: TABLE_W }}>
-      <Handle type="source" position={Position.Bottom} className="arch-end" isConnectable={false} />
-      <Handle type="target" position={Position.Top} className="arch-end" isConnectable={false} />
-      <div className="erd-head" style={{ height: HEAD_H }}>
-        <b>{g.name}</b>
-        <button type="button" className="arch-toggle" title={`Open ${g.name}`} aria-label={`Open ${g.name}`} onClick={(e) => (e.stopPropagation(), data.onOpen(g.path))}>
-          ⤢
+    <div className={cn(BOX, 'border-b-[3px]', data.hub && 'border-lime-dim', data.selected && 'border-lime', data.match && 'shadow-[0_0_0_2px_var(--c-8ab4ff)]')} style={{ width: TABLE_W }}>
+      <Handle type="source" position={Position.Bottom} className={END} isConnectable={false} />
+      <Handle type="target" position={Position.Top} className={END} isConnectable={false} />
+      <div className={cn(HEAD, 'bg-[var(--c-1a1f12)]')} style={{ height: HEAD_H }}>
+        <b className="truncate text-lime">{g.name}</b>
+        <button type="button" className={cn(toggleClass, 'size-5')} title={`Open ${g.name}`} aria-label={`Open ${g.name}`} onClick={(e) => (e.stopPropagation(), data.onOpen(g.path))}>
+          <Maximize2 />
         </button>
       </div>
-      <div className="erd-group-count">
+      <div className="flex h-[26px] items-center border-b border-[var(--c-1c1c1c)] px-2.5 text-[11.5px] text-muted-foreground">
         {g.tables.length} {g.tables.length === 1 ? 'table' : 'tables'}
         {g.groups ? ` · ${g.groups} ${g.groups === 1 ? 'group' : 'groups'}` : ''}
         {data.hub ? ' · hub' : ''}
       </div>
       {g.tables.slice(0, GROUP_ROWS).map((t) => (
-        <div key={t} className="erd-row erd-group-row" style={{ height: ROW_H }}>
-          <span className="erd-col">{t}</span>
+        <div key={t} className={cn(ROW, 'grid-cols-1')} style={{ height: ROW_H }}>
+          <span className="truncate font-mono text-text-2">{t}</span>
         </div>
       ))}
       {g.tables.length > GROUP_ROWS && (
-        <div className="erd-row erd-group-row muted" style={{ height: ROW_H }}>
+        <div className={cn(ROW, 'grid-cols-1 text-muted-foreground')} style={{ height: ROW_H }}>
           + {g.tables.length - GROUP_ROWS} more
         </div>
       )}
     </div>
   )
 }
+const BOX = 'cursor-pointer overflow-hidden rounded-lg border border-[var(--c-2c2c2c)] bg-[var(--c-121212)] transition-[opacity,border-color] hover:border-lime'
+const HEAD = 'flex items-center justify-between gap-2 border-b border-[var(--c-2c2c2c)] bg-[var(--c-18200c)] px-2.5 font-mono text-[12.5px]'
+const ROW = 'grid grid-cols-[44px_1fr_auto] items-center gap-1.5 border-b border-[var(--c-181818)] px-2.5 text-[11.5px] last:border-b-0'
 const erdNodeTypes = { erdTable: TableNode, erdGroup: GroupNode }
 // Fit clear of the bars on top and bottom.
 const FIT = { padding: { top: '84px', left: '24px', right: '24px', bottom: '56px' }, maxZoom: 1.2 } as const
@@ -245,8 +275,8 @@ function Erd({ tables, node }: { tables: Table[]; node: string }): JSX.Element {
   const crumbs = level.path ? level.path.split('/') : []
 
   return (
-    <div className="schema-body">
-      <div className={`flow erd${focus ? ' lit' : ''}`}>
+    <div className="flex min-h-0 flex-1">
+      <Canvas className={cn('erd flex-1', focus && 'lit')}>
         {dim && <style>{dim}</style>}
         {/* Drawn once laid out, so it fits to what's there when it first shows it. */}
         {laid && laid.path === level.path && (
@@ -271,192 +301,193 @@ function Erd({ tables, node }: { tables: Table[]; node: string }): JSX.Element {
             onNodeMouseLeave={(_, n) => setHover((h) => (h === n.id ? null : h))}
             onPaneClick={() => setSelected(null)}
           >
-            <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#222" />
-            <Panel position="top-left" className="flow-bar">
+            <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--c-222222)" />
+            <MapBar>
               {level.grouped && (
-                <span className="erd-crumbs">
-                  <button type="button" className={`crumb${crumbs.length ? '' : ' here'}`} onClick={() => setPath('')}>
-                    All tables
-                  </button>
-                  {crumbs.map((c, i) => (
-                    <span key={i}>
-                      <span aria-hidden="true"> › </span>
-                      <button type="button" className={`crumb${i === crumbs.length - 1 ? ' here' : ''}`} onClick={() => setPath(crumbs.slice(0, i + 1).join('/'))}>
-                        {c}
-                      </button>
-                    </span>
-                  ))}
-                  <span aria-hidden="true">·</span>
-                </span>
+                <>
+                  <span className="inline-flex items-center gap-1">
+                    <BarLink className={cn(!crumbs.length && 'font-semibold text-foreground')} onClick={() => setPath('')}>
+                      All tables
+                    </BarLink>
+                    {crumbs.map((c, i) => (
+                      <span key={i} className="inline-flex items-center gap-1">
+                        <ChevronRight className="size-3 text-[var(--c-555555)]" aria-hidden="true" />
+                        <BarLink className={cn(i === crumbs.length - 1 && 'font-semibold text-foreground')} onClick={() => setPath(crumbs.slice(0, i + 1).join('/'))}>
+                          {c}
+                        </BarLink>
+                      </span>
+                    ))}
+                  </span>
+                  <BarSep />
+                </>
               )}
-              <input
-                className="input schema-search"
-                placeholder="Find a table or column"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                onKeyDown={(e) => (e.stopPropagation(), e.key === 'Enter' && matches[0] && pick(matches[0]))}
-              />
+              <SearchBox placeholder="Find a table or column" value={q} onChange={setQ} onEnter={() => matches[0] && pick(matches[0])} />
               {needle && <span>{matches.length ? `${matches.length} ${matches.length === 1 ? 'table' : 'tables'} · Enter goes to the first` : 'No match'}</span>}
-              <span aria-hidden="true">·</span>
-              <span className="bar-key">
-                <i className="flag pk">PK</i> primary key
-              </span>
-              <span className="bar-key">
-                <i className="flag fk">FK</i> foreign key
-              </span>
-            </Panel>
-            <Panel position="bottom-left" className="flow-controls">
-              <div className="map-tools">
-                {level.path && (
-                  <button type="button" onClick={() => setPath(parentOf(level.path))} aria-label="Up a level" title="Up a level">
-                    ↑
-                  </button>
-                )}
-                <button type="button" onClick={() => void flow.fitView({ ...FIT, duration: 300 })} aria-label="Fit to screen" title="Fit to screen">
-                  ⤢
-                </button>
-              </div>
-              <span className="flow-hint">
-                {!level.grouped && tables.length > 25
-                  ? `${tables.length} tables and no groups: ask Claude to group them by what they're for (group_schema), and this opens on the groups`
-                  : "Hover or select a table to light up its keys · a group's ⤢ (or a double-click) opens it · hubs, the tables most point at, sit on top"}
-              </span>
-            </Panel>
+              <BarSep />
+              <BarKey>
+                <Flag kind="pk">PK</Flag> primary key
+              </BarKey>
+              <BarKey>
+                <Flag kind="fk">FK</Flag> foreign key
+              </BarKey>
+            </MapBar>
+            <MapControls
+              tools={
+                <>
+                  {level.path && (
+                    <MapTool onClick={() => setPath(parentOf(level.path))} aria-label="Up a level" title="Up a level">
+                      <ArrowUp />
+                    </MapTool>
+                  )}
+                  <MapTool onClick={() => void flow.fitView({ ...FIT, duration: 300 })} aria-label="Fit to screen" title="Fit to screen">
+                    <Maximize />
+                  </MapTool>
+                </>
+              }
+              help={{
+                title: 'The schema',
+                items: ['Hover or select a table to light up its keys.', "A group's open button, or a double-click, opens it.", 'Hubs, the tables most others point at, sit on top.', 'Scroll to zoom; drag the background to move around.']
+              }}
+              hint={!level.grouped && tables.length > 25 ? `${tables.length} tables and no groups: ask Claude to group them by what they're for (group_schema), and this opens on the groups` : undefined}
+            />
           </ReactFlow>
         )}
-        {(!laid || laid.path !== level.path) && <div className="arch-wait muted">Laying out…</div>}
-      </div>
+        {(!laid || laid.path !== level.path) && <Waiting />}
+      </Canvas>
       {table && <TablePanel table={table} tables={tables} onPick={pick} />}
       {group && <GroupPanel group={group} lines={(laid?.lines ?? []).filter((l) => l.from === selected || l.to === selected)} onOpen={() => setPath(group.path)} onPick={pick} />}
     </div>
   )
 }
 
+function SearchBox({ placeholder, value, onChange, onEnter }: { placeholder: string; value: string; onChange: (v: string) => void; onEnter?: () => void }): JSX.Element {
+  return (
+    <span className="relative">
+      <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        className="h-7 w-[220px] pl-7 text-xs"
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => (e.stopPropagation(), e.key === 'Enter' && onEnter?.())}
+      />
+    </span>
+  )
+}
+
+// Buttons to the tables a group or table points at, or is pointed at by.
+function Touches({ items }: { items: { key: string; label: string; onClick: () => void }[] }): JSX.Element {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {items.map((x) => (
+        <button key={x.key} type="button" className="h-6 cursor-pointer rounded-full border border-[var(--c-333333)] bg-[var(--c-141414)] px-2.5 font-mono text-[11.5px] transition-colors outline-none hover:border-lime hover:text-lime focus-visible:border-lime" onClick={x.onClick}>
+          {x.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+const CODE_LIST = 'overflow-hidden rounded-lg border bg-[var(--c-0c0c0c)] font-mono text-xs [&>li]:border-b [&>li]:border-[var(--c-1c1c1c)] [&>li]:px-3 [&>li]:py-1.5 [&>li]:[overflow-wrap:anywhere] [&>li:last-child]:border-b-0'
+
 function GroupPanel({ group: g, lines, onOpen, onPick }: { group: SchemaGroup; lines: ErdLine[]; onOpen: () => void; onPick: (name: string) => void }): JSX.Element {
   const name = (id: string): string => (id.startsWith('group:') ? id.slice(6).split('/').pop()! : id)
   return (
-    <aside className="detail table-panel">
-      <div className="detail-head">
-        <span className="detail-eyebrow">Selected · group</span>
-        <h2>{g.name}</h2>
-        <span className="detail-sub mono">{g.path}</span>
-      </div>
-      <button type="button" className="schema-open" onClick={onOpen}>
-        <span>
-          <b>Open {g.name}</b>
-          <span className="muted small">
+    <Pane className="w-[380px] flex-none">
+      <PaneHead eyebrow="Selected · group" title={<PaneTitle>{g.name}</PaneTitle>}>
+        <PaneSub className="font-mono">{g.path}</PaneSub>
+      </PaneHead>
+      <button
+        type="button"
+        className="group flex cursor-pointer items-center justify-between gap-2.5 rounded-lg border border-lime-dim/70 bg-[var(--c-12160a)] px-3 py-2.5 text-left transition-colors outline-none hover:border-lime focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        onClick={onOpen}
+      >
+        <span className="flex flex-col gap-0.5">
+          <b className="text-[13px] font-semibold">Open {g.name}</b>
+          <span className="text-[11px] text-muted-foreground">
             {g.tables.length} {g.tables.length === 1 ? 'table' : 'tables'}
             {g.groups ? ` · ${g.groups} ${g.groups === 1 ? 'group' : 'groups'}` : ''}
           </span>
         </span>
-        <span aria-hidden="true">⤢</span>
+        <Maximize2 className="size-4 text-muted-foreground transition-colors group-hover:text-lime" />
       </button>
       {lines.length > 0 && (
-        <section className="pl-section">
-          <h3>Keys to and from the rest</h3>
-          {lines.map((l) => {
-            const out = l.from === `group:${g.path}`
-            const other = out ? l.to : l.from
-            return (
-              <details key={l.id} className="gp-link">
-                <summary>
-                  <span>{out ? '→' : '←'}</span> <b>{name(other)}</b>
-                  {other.startsWith('group:') ? '' : <span className="muted"> table</span>}
-                  <span className="muted">
-                    {' '}
-                    · {l.keys.length} {l.keys.length === 1 ? 'key' : 'keys'}
-                  </span>
-                </summary>
-                <ul className="pl-paths mono">
-                  {l.keys.map((k) => (
-                    <li key={k.column}>
-                      {k.column} → {k.references}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )
-          })}
-        </section>
+        <PaneBlock title="Keys to and from the rest" meta={lines.length}>
+          <div className="flex flex-col">
+            {lines.map((l) => {
+              const out = l.from === `group:${g.path}`
+              const other = out ? l.to : l.from
+              return (
+                <details key={l.id} className="group/k border-b border-[var(--c-1e1e1e)] last:border-b-0">
+                  <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1.5 text-[12.5px] select-none hover:text-lime [&::-webkit-details-marker]:hidden">
+                    <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-open/k:rotate-90" />
+                    <span className="text-muted-foreground">{out ? '→' : '←'}</span>
+                    <b className="font-semibold">{name(other)}</b>
+                    <span className="text-xs text-muted-foreground">
+                      {other.startsWith('group:') ? '' : 'table · '}
+                      {l.keys.length} {l.keys.length === 1 ? 'key' : 'keys'}
+                    </span>
+                  </summary>
+                  <ul className={cn(CODE_LIST, 'mb-2 ml-5')}>
+                    {l.keys.map((k) => (
+                      <li key={k.column}>
+                        {k.column} → {k.references}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )
+            })}
+          </div>
+        </PaneBlock>
       )}
-      <section className="pl-section">
-        <h3>
-          Tables <span className="muted">{g.tables.length}</span>
-        </h3>
-        <div className="pl-touches">
-          {g.tables.map((t) => (
-            <button key={t} type="button" className="pl-touch" onClick={() => onPick(t)}>
-              {t}
-            </button>
-          ))}
-        </div>
-      </section>
-    </aside>
+      <PaneBlock title="Tables" meta={g.tables.length}>
+        <Touches items={g.tables.map((t) => ({ key: t, label: t, onClick: () => onPick(t) }))} />
+      </PaneBlock>
+    </Pane>
   )
 }
 
 function TablePanel({ table: t, tables, onPick }: { table: Table; tables: Table[]; onPick: (name: string) => void }): JSX.Element {
   const referencedBy = tables.flatMap((o) => o.columns.filter((c) => c.references?.table === t.name).map((c) => ({ table: o.name, column: c.name })))
   return (
-    <aside className="detail table-panel">
-      <div className="detail-head">
-        <span className="detail-eyebrow">Selected · table</span>
-        <h2 className="mono">{t.name}</h2>
-        {t.description && <span className="detail-sub">{t.description}</span>}
-      </div>
-      <section className="pl-section">
-        <h3>
-          Columns <span className="muted">{t.columns.length}</span>
-        </h3>
-        <div className="tp-cols">
+    <Pane className="w-[380px] flex-none">
+      <PaneHead eyebrow="Selected · table" title={<PaneTitle className="font-mono text-xl">{t.name}</PaneTitle>}>
+        {t.description && <PaneSub>{t.description}</PaneSub>}
+      </PaneHead>
+      <PaneBlock title="Columns" meta={t.columns.length}>
+        <div className="flex flex-col">
           {t.columns.map((c) => (
-            <div key={c.name} className="tp-col">
-              <span className="erd-flags">
-                {c.pk && <i className="flag pk">PK</i>}
-                {c.references && <i className="flag fk">FK</i>}
-                {c.unique && !c.pk && <i className="flag uq">UQ</i>}
-              </span>
-              <b className="mono">{c.name}</b>
-              <span className="erd-type">{c.type}</span>
+            <div key={c.name} className="grid grid-cols-[44px_1fr_auto] items-baseline gap-x-1.5 gap-y-0.5 border-b border-[var(--c-1a1a1a)] py-1.5 text-[12.5px] last:border-b-0">
+              <Flags c={c} />
+              <b className="truncate font-mono font-semibold">{c.name}</b>
+              <span className={TYPE}>{c.type}</span>
               {(c.nullable === false || c.default || c.references || c.description) && (
-                <span className="tp-meta">
+                <span className="col-[2/4] text-[11.5px] text-muted-foreground">
                   {[c.nullable === false && 'not null', c.default && `default ${c.default}`].filter(Boolean).join(' · ')}
                   {c.references && (
                     <>
                       {c.nullable === false || c.default ? ' · ' : ''}→{' '}
-                      <button type="button" className="link-btn" onClick={() => onPick(c.references!.table)}>
+                      <button type="button" className="cursor-pointer font-mono text-text-2 underline-offset-4 outline-none hover:text-lime hover:underline focus-visible:text-lime" onClick={() => onPick(c.references!.table)}>
                         {c.references.table}.{c.references.column ?? 'id'}
                       </button>
                       {c.references.onDelete && ` (on delete ${c.references.onDelete})`}
                     </>
                   )}
-                  {c.description && <span className="tp-desc">{c.description}</span>}
+                  {c.description && <span className="block text-muted-2">{c.description}</span>}
                 </span>
               )}
             </div>
           ))}
         </div>
-      </section>
+      </PaneBlock>
       {referencedBy.length > 0 && (
-        <section className="pl-section">
-          <h3>
-            Referenced by <span className="muted">{referencedBy.length}</span>
-          </h3>
-          <div className="pl-touches">
-            {referencedBy.map((r) => (
-              <button key={`${r.table}.${r.column}`} type="button" className="pl-touch" onClick={() => onPick(r.table)}>
-                {r.table}.{r.column}
-              </button>
-            ))}
-          </div>
-        </section>
+        <PaneBlock title="Referenced by" meta={referencedBy.length}>
+          <Touches items={referencedBy.map((r) => ({ key: `${r.table}.${r.column}`, label: `${r.table}.${r.column}`, onClick: () => onPick(r.table) }))} />
+        </PaneBlock>
       )}
       {(t.indexes?.length ?? 0) > 0 && (
-        <section className="pl-section">
-          <h3>
-            Indexes <span className="muted">{t.indexes!.length}</span>
-          </h3>
-          <ul className="pl-paths mono">
+        <PaneBlock title="Indexes" meta={t.indexes!.length}>
+          <ul className={CODE_LIST}>
             {t.indexes!.map((x, i) => (
               <li key={i}>
                 {x.unique ? 'unique ' : ''}
@@ -464,9 +495,9 @@ function TablePanel({ table: t, tables, onPick }: { table: Table; tables: Table[
               </li>
             ))}
           </ul>
-        </section>
+        </PaneBlock>
       )}
-    </aside>
+    </Pane>
   )
 }
 
@@ -479,71 +510,71 @@ function Collections({ collections }: { collections: Collection[] }): JSX.Elemen
   const shown = needle ? collections.filter((c) => c.name.toLowerCase().includes(needle) || (c.attributes ?? []).some((a) => a.name.toLowerCase().includes(needle))) : collections
   const key = (role: string, k?: { name: string; type?: string }): JSX.Element | null =>
     k ? (
-      <span className="dc-key">
-        <i className={`flag ${role === 'PK' ? 'pk' : 'fk'}`}>{role}</i>
-        <b className="mono">{k.name}</b>
-        {k.type && <span className="erd-type">{k.type}</span>}
+      <span className="inline-flex items-center gap-1.5 text-xs">
+        <Flag kind={role === 'PK' ? 'pk' : 'fk'}>{role}</Flag>
+        <b className="font-mono font-semibold">{k.name}</b>
+        {k.type && <span className={TYPE}>{k.type}</span>}
       </span>
     ) : null
   return (
-    <div className="schema-docs">
-      <div className="flow-bar static">
-        <input className="input schema-search" placeholder="Find a collection or attribute" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 self-start rounded-lg border bg-[var(--c-161616)] px-2.5 py-1.5 text-xs text-muted-foreground">
+        <SearchBox placeholder="Find a collection or attribute" value={q} onChange={setQ} />
         <span>
           {shown.length} of {collections.length}
         </span>
-        <span aria-hidden="true">·</span>
-        <span className="bar-key">
-          <i className="flag pk">PK</i> partition key
-        </span>
-        <span className="bar-key">
-          <i className="flag fk">SK</i> sort key
-        </span>
+        <BarSep />
+        <BarKey>
+          <Flag kind="pk">PK</Flag> partition key
+        </BarKey>
+        <BarKey>
+          <Flag kind="fk">SK</Flag> sort key
+        </BarKey>
       </div>
       {[...new Set(shown.map((c) => c.group ?? ''))]
         .sort((x, y) => (x === '' ? 1 : y === '' ? -1 : x.localeCompare(y)))
         .map((g) => (
-          <section key={g} className="dc-section">
-            {sectioned && <h3 className="dc-group">{g ? g.split('/').join(' › ') : 'Ungrouped'}</h3>}
-            <div className="dc-grid">
+          <section key={g} className="flex flex-col gap-2">
+            {sectioned && <h3 className="mt-1.5 text-xs font-semibold text-muted-foreground">{g ? g.split('/').join(' › ') : 'Ungrouped'}</h3>}
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3">
               {shown
                 .filter((c) => (c.group ?? '') === g)
                 .map((c) => (
-                  <article key={c.name} className="dc-card">
-                    <h3 className="mono">{c.name}</h3>
-                    {c.description && <p className="muted small">{c.description}</p>}
-                    <div className="dc-keys">
+                  <article key={c.name} className="flex flex-col gap-2 rounded-xl border border-[var(--c-262626)] bg-[var(--c-111111)] px-3.5 py-3">
+                    <h3 className="font-mono text-[13px] font-semibold text-lime">{c.name}</h3>
+                    {c.description && <p className="text-[11.5px] leading-relaxed text-muted-foreground">{c.description}</p>}
+                    <div className="flex flex-wrap gap-1.5">
                       {key('PK', c.partitionKey)}
                       {key('SK', c.sortKey)}
                     </div>
                     {(c.attributes?.length ?? 0) > 0 && (
-                      <div className="dc-attrs">
+                      <div className="flex flex-wrap gap-1.5">
                         {c.attributes!.map((a) => (
-                          <span key={a.name} className="dc-attr" title={a.description}>
-                            <span className="mono">{a.name}</span>
-                            {a.type && <span className="erd-type">{a.type}</span>}
+                          <span key={a.name} className="inline-flex items-baseline gap-1.5 rounded-full border border-[var(--c-262626)] px-2 py-px text-[11.5px]" title={a.description}>
+                            <span className="font-mono">{a.name}</span>
+                            {a.type && <span className={TYPE}>{a.type}</span>}
                           </span>
                         ))}
                       </div>
                     )}
                     {(c.indexes?.length ?? 0) > 0 && (
-                      <div className="dc-indexes">
-                        <span className="prop-label">Indexes</span>
+                      <div className="flex flex-col gap-1 border-t border-[var(--c-1c1c1c)] pt-1.5">
+                        <span className="text-[11px] tracking-[0.06em] text-muted-foreground uppercase">Indexes</span>
                         {c.indexes!.map((x) => (
-                          <div key={x.name} className="dc-index">
-                            <b className="mono">{x.name}</b>
+                          <div key={x.name} className="flex flex-wrap items-center gap-2 text-xs">
+                            <b className="font-mono font-semibold">{x.name}</b>
                             {key('PK', x.partitionKey)}
                             {key('SK', x.sortKey)}
-                            {x.projection && <span className="muted small">{x.projection}</span>}
+                            {x.projection && <span className="text-[11px] text-muted-foreground">{x.projection}</span>}
                           </div>
                         ))}
                       </div>
                     )}
                     {(c.ttl || c.notes) && (
-                      <p className="muted small">
+                      <p className="text-[11px] text-muted-foreground">
                         {c.ttl && (
                           <>
-                            Expires by <span className="mono">{c.ttl}</span>
+                            Expires by <span className="font-mono">{c.ttl}</span>
                             {c.notes ? ' · ' : ''}
                           </>
                         )}

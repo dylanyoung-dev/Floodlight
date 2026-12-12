@@ -30,7 +30,7 @@ always a workspace line.
 
 ## Saving: one batch, one version
 
-Your calls collect as one change. When a piece of work is done, call **`save_changes`** with a short
+Your calls collect as one change. When a piece of work is done, call **`save_map`** (or `save_changes`) with a short
 note ("Mapped billing-service and linked it to the web app"). That saves it as one workspace version.
 If you forget, it saves itself after 30 seconds without a call, with a generic note, so call it.
 
@@ -38,7 +38,9 @@ If you forget, it saves itself after 30 seconds without a call, with a generic n
 
 Call **`get_guidance`** (with the task) or **`get_settings`**. They give the workspace, each repo's id, URL,
 branch and mode, whether it's **cloned on this device** and where, and the commit its structure was
-mapped from. Read the code from the clone path when there is one. When a repo isn't cloned here, clone it
+mapped from. A repo with a **`pin`** was added from its URL alone: Floodlight has that commit in its own
+copy, so read it with **`repo_tree`** and **`read_file`** and don't clone it. Otherwise read the code from
+the clone path when there is one. When a repo isn't cloned here, clone it
 yourself into a temporary folder (`git clone --depth 1 --branch <branch> <url> <folder>`), or ask the person
 where it is; then `set_repository { repo, clone_path }` records the path for this device.
 
@@ -46,6 +48,40 @@ Always read the **branch the repo follows** (`branch`; its default branch when a
 commit. Note the commit (`git rev-parse HEAD`) for `record_read`.
 
 ## Tasks
+
+### Map a repo from its URL alone (no clone)
+
+The person gives you a repo's URL and nothing else. Nobody clones anything: Floodlight fetches one commit
+with this machine's git and reads it there, and so do you.
+
+1. **`create_workspace { name, repo_url }`** (or, into the open workspace, `add_repository { url, mode:
+   "readonly" }`). Floodlight finds the default branch's latest commit, fetches only that commit, pins the
+   repo to it read only, reads it once, and returns the commit and the top of the file tree. If git on this
+   machine can't reach the repo, the tool says so in plain words: tell the person. Never ask them for
+   credentials or a token: git's own access is the only way in.
+2. **Read it** with `repo_tree { repo, path?, depth? }` (paged; folders past `depth` come back with a file
+   count, so start shallow and go into what matters) and `read_file { repo, path, start_line?, end_line? }`
+   (line numbered, cut at 1,500 lines: it tells you where to go on). Read the files that matter, in the
+   order of **How to read a repo**: docs, manifests, infrastructure, routes, migrations, tests.
+3. **Build the map**: nodes (`create_node` with `repo` and a `group`, `type`, `stack`, `blurb`), lines
+   (`link_nodes`), and schemas (`set_node_schema`), as in **Add a repository** steps 3 to 6.
+4. **Write the plugin rules** with `set_plugin_rules { repo, plugin, rules }`. Floodlight's runners follow
+   them at the pinned commit, and the tool returns what they found:
+   - `code`: the paths each node owns, `{ "<node id>": ["apps/web/", "packages/ui/"] }`. A node's source
+     files, tests and pages are the files under its paths.
+   - `testing`: test kind rules, `[{ "path": "e2e/smoke", "kind": "smoke" }, …]` (unit, smoke,
+     regression, e2e, tooling), for test folders whose kind the folder name doesn't say.
+   - `pages`: where a web app's pages are, when the result shows no pages for it (any framework Floodlight
+     doesn't read itself: Vue, SvelteKit, Remix, Rails, PHP…), `{ "<node id>": [{ "files":
+     "web/src/pages/**/*.vue", "root": "web/src/pages" }] }`; `kind: "api"` and a `prefix` for API routes.
+5. **Check the results.** Every result lists the **files no node owns**, by folder. Code folders there
+   belong to a node (add them to its paths) or are a node you haven't made yet; config, docs and scripts
+   can stay unowned. Check the test counts and pages look like the code you read. Fix the rules and look
+   again.
+6. **`save_map { note }`**: saves it as one workspace version, stamped with the commit you mapped.
+
+A pinned repo stays at its commit: the map, rules and runners all describe that commit. The person moves
+it on with **Read the latest** in the app.
 
 ### Onboard (map every repo)
 
@@ -135,6 +171,46 @@ Every node and line carries a **`basis`**:
 
 and **`evidence`**: the files that show it, repo-relative (`infra/queues.tf`, `apps/api/src/routes/track.ts`).
 Prefer `code`; say `inferred` when you're not sure, so the person knows what to check.
+
+## Configuring the workspace
+
+Everything the person can set in the app's configuration, you can set too. Read it first with
+**`get_configuration`**: the name, the environments, every extension (on or off, required, whether it needs
+configuration), the test-kind rules, and whether Sentry is connected on this device. Nothing shows made-up
+numbers: where an extension still needs something on a node (not linked to Sentry, no address in an
+environment), `get_node` lists it under `needs`, and the app shows it on that node.
+
+- `rename_workspace { name }`.
+- **Environments.** `set_environment_stack { environments }` defines the whole stack in order, top first:
+  `[{ name: "Production", sentry: "production" }, { name: "UAT" }, { name: "Dev" }]`. They're the
+  workspace's, shared by every repo, so **standardize**: one Dev, one UAT, one Production across 100 repos,
+  even when repos call them `qa`, `staging` or `release/*`. Map each repo's own names onto the standard
+  ones as you read its pipelines, and tell the person where a repo doesn't match. Keep an existing one's
+  `id` to keep its data.
+- **What runs where.** `set_environments { id, in }` for a node, `set_environments { from, to, in }` for a
+  line: the environments it's deployed in. Dev is often slimmer; UAT is usually close to Production. Read
+  it from the deploy pipelines and infrastructure code (workflow targets, Terraform workspaces, per-stage
+  config). Infrastructure that isn't automated can still be written down: say `inferred` and why.
+- **Deployments.** `set_deployment { name, host, urls, nodes }` for each thing built and shipped as a unit:
+  each Vercel project, Lambda stack, Cloudflare Worker. Two Vercel projects from one repo are two
+  deployments; a shared package bundled into both is in both. Read them from `vercel.json`, Terraform,
+  `wrangler.toml` and deploy workflows. Give each deployment its base address per environment once; a node
+  in it then needs at most its path (`set_node_url { id, path: "/api" }`), and only gets a `url` of its own
+  when it really lives elsewhere. The map can group by deployment, apart from grouping by provider.
+- **Extensions.** `set_extensions { on, off }` adds or removes them. Most are bases with plugins: Testing
+  (Playwright, Vitest/Jest), Pages (Next.js, ASP.NET Core, Sitemap), Errors (Sentry). Adding a plugin adds
+  its base; removing a base removes its plugins. Add the plugins that match what the code uses (an
+  ASP.NET Core repo wants ASP.NET Core; a Sentry SDK in the code wants Sentry). Required ones (Code,
+  Testing) can't be removed.
+- **Outside services.** `link_node_to_sentry { id, project, filter? }` for each node running your own code
+  (apps, APIs, workers), from Sentry's own project list. When a plugin's service isn't connected,
+  call `connect_service { plugin }`: your client opens Floodlight's own page (MCP URL mode elicitation) or
+  Floodlight opens the plugin's Configure, and the person types the secret there. Never ask for a token
+  in the chat, and if one is pasted, don't use it: send them to the page. `get_configuration` marks a plugin that can't run yet with `needsConfiguration`: tell the person
+  what's missing rather than working around it.
+- **Test kinds.** `set_test_kind_rule { path, kind, node?, repo? }` says what tests a folder holds;
+  `remove_test_kind_rule { path, repo? }`.
+- **Lines found from tests.** `unlink_nodes` hides one (it can't be removed); `link_nodes` shows it again.
 
 ## Rules
 

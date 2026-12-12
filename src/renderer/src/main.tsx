@@ -23,6 +23,13 @@ if (overlay) {
   document.documentElement.style.setProperty('--wco', '138px')
 }
 
+// Light or dark: the main process sets Electron's theme from Settings → Appearance ('system' follows the
+// OS), and the page's prefers-color-scheme follows it, so the class only mirrors that.
+const scheme = window.matchMedia('(prefers-color-scheme: light)')
+const applyScheme = (): void => void document.documentElement.classList.toggle('light', scheme.matches)
+applyScheme()
+scheme.addEventListener('change', applyScheme)
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <Crash>

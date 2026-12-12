@@ -3,20 +3,29 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electro
 import { execFile, spawn } from 'child_process'
 import { readPipelines } from './pipelines'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { rm } from 'fs/promises'
 import { createHash } from 'crypto'
-import { isAbsolute, join } from 'path'
-import type { Drift, GitInfo, Kind, MapLayout, ProjectConfig, RepoRef, Settings, Snapshot, Surface, UpdateState, WatchState, WorkspaceRef, WorkspaceState } from '../shared/types'
+import { dirname, isAbsolute, join } from 'path'
+import type { SentryProjectRef, SentryStatus, Drift, GitInfo, Kind, MapLayout, ProjectConfig, RepoRef, Settings, Snapshot, Surface, UpdateState, WatchState, WorkspaceRef, WorkspaceState } from '../shared/types'
 import { emptyLayout } from '../shared/types'
+import { addressOf } from '../shared/deployments'
 import { summaryOf } from '../shared/schema'
 import { emptyBody, repoKey, STRUCTURE_FILE, type DeviceRepo, type Origin } from '../shared/workspace'
 import { getSettings, oldRepoPath, saveSettings, setApiKey } from './settings'
+import { connect, connectionStatus, getConnection, setConnection } from './connections'
+import { ConnectPages } from './connectPage'
+import { environmentsOf, forEnvironment, pickEnvironment, type Environment } from '../shared/environments'
+import { listProjects, type SentryConnection } from './sentry'
+import { shotImage, signIn, signOut, takeScreenshots } from './screenshots'
+import { EXTENSIONS, type ScreenshotsNode } from '../shared/extensions'
+import { enabledExtensions, keepLastGood, mergeExtensionData, mergeNodeExtensions, runServiceExtensions, withServices, type ServiceResults } from './extensions'
 import { SCAN_VERSION, commitSource, drift, emptySource, folderSource, scanProject, type Source } from './scan'
-import { ensureCommit, findTarget, type Target } from './watch'
+import { ensureCommit, findTarget, run, type Target } from './watch'
 import { loadCache, saveCache } from './filecache'
 import { gitInfo } from './detect'
 import * as projects from './projects'
 import { Workspace } from './store'
-import { branchOf, openStructurePr, setCacheRoot, structureAt, structureHistory, tipOf } from './repos'
+import { branchOf, copyDirFor, fetchCommit, fileAt, latestCommit, listFiles, openStructurePr, setCacheRoot, structureAt, structureHistory, tipOf } from './repos'
 import type { RepoInfo, WorkspaceInfo, WorkspaceOps } from './workspaceTools'
 import { checkForUpdatesNow, installUpdateNow, startUpdater, updateState } from './updater'
 import { log } from './log'
@@ -27,6 +36,9 @@ import appIcon from '../../resources/icon.png?asset'
 // Pin the data folder so dev runs and an installed copy share settings and snapshots, whatever product
 // name the installer uses. FLOODLIGHT_USER_DATA points a copy elsewhere (testing).
 app.setPath('userData', process.env.FLOODLIGHT_USER_DATA || join(app.getPath('appData'), 'floodlight'))
+// A copy on its own data (Claude's test copies) is marked, so it's never mistaken for the real one.
+const TEST_COPY = !!process.env.FLOODLIGHT_USER_DATA
+const TEST_COPY_CSS = `html::after { content: 'TEST COPY'; position: fixed; left: 50%; top: 0; transform: translateX(-50%); z-index: 2147483647; pointer-events: none; padding: 2px 10px; border-radius: 0 0 6px 6px; background: #f97316; color: #111; font: 700 11px system-ui; letter-spacing: .08em; } html::before { content: ''; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none; box-shadow: inset 0 0 0 3px #f97316; }`
 
 // One copy per data folder. A second launch shows the running window.
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -39,22 +51,45 @@ app.on('second-instance', () => {
 })
 
 let win: BrowserWindow | null = null
+// Floodlight's own page for a plugin's secret when Claude asks (URL mode elicitation): connected straight
+// into the encrypted store, then the window and services catch up.
+const connectPages = new ConnectPages(connect, (id) => {
+  void refreshServices(true)
+  win?.webContents.send('connections-changed', id)
+})
 const send = (channel: string, ...args: unknown[]): void => win?.webContents.send(channel, ...args)
 
 // The window buttons sit on the app's own top bar: transparent, so the bar's colour shows through.
-const titleBarColors = (): Electron.TitleBarOverlay => ({ color: '#00000000', symbolColor: '#F2F2F0', height: 52 })
+// The theme (Settings → Appearance) sets Electron's own, so the window's prefers-color-scheme follows it
+// ('system': the OS's); the window buttons and the background behind the page follow too.
+const light = (): boolean => !nativeTheme.shouldUseDarkColors
+const titleBarColors = (): Electron.TitleBarOverlay => ({ color: '#00000000', symbolColor: light() ? '#1A1A1A' : '#F2F2F0', height: 52 })
+function applyTheme(): void {
+  nativeTheme.themeSource = getSettings().theme
+  windowColors()
+}
+function windowColors(): void {
+  if (!win || win.isDestroyed()) return
+  win.setBackgroundColor(light() ? '#F6F6F4' : '#0A0A0A')
+  try {
+    win.setTitleBarOverlay(titleBarColors())
+  } catch {
+    /* no overlay on this platform */
+  }
+}
+nativeTheme.on('updated', () => windowColors()) // the OS changed (for 'system')
 
 function createWindow(): void {
-  nativeTheme.themeSource = 'dark' // Floodlight is dark only (Graphite and lime)
+  nativeTheme.themeSource = getSettings().theme
   win = new BrowserWindow({
     width: 1600,
     height: 1000,
     minWidth: 1100,
     minHeight: 700,
     show: false,
-    backgroundColor: '#0A0A0A',
+    backgroundColor: light() ? '#F6F6F4' : '#0A0A0A',
     icon: appIcon,
-    title: 'Floodlight',
+    title: TEST_COPY ? 'Floodlight · TEST COPY' : 'Floodlight',
     titleBarStyle: 'hidden',
     titleBarOverlay: titleBarColors(),
     autoHideMenuBar: true,
@@ -65,6 +100,10 @@ function createWindow(): void {
     }
   })
   win.on('ready-to-show', () => win?.show())
+  if (TEST_COPY) {
+    win.webContents.on('did-finish-load', () => void win?.webContents.insertCSS(TEST_COPY_CSS))
+    win.on('page-title-updated', (e) => e.preventDefault()) // keep "TEST COPY" in the title
+  }
   // Errors in the window go to main.log, so a crash can be traced afterwards.
   win.webContents.on('console-message', (e) => {
     if (e.level === 'error') log.error(`window: ${e.message}${e.sourceId ? ` (${e.sourceId.split('/').pop()}:${e.lineNumber})` : ''}`)
@@ -133,13 +172,59 @@ function devTaskbar(w: BrowserWindow): void {
 let ws: Workspace | null = null
 let openError: { id: string; file: string; error: string } | null = null
 
-// Where each of the workspace's repos is cloned on this device (only folders that are there).
+// Where each of the workspace's repos is on this device (only folders that are there): a pinned repo is
+// read from Floodlight's own copy, once it's been fetched here; any other from where the person cloned it.
 function deviceRepos(): Record<string, DeviceRepo> {
   const clones = getSettings().clones
-  return Object.fromEntries((ws?.body.repos ?? []).flatMap((r) => (clones[repoKey(r.url)] && existsSync(clones[repoKey(r.url)]) ? [[r.id, { path: clones[repoKey(r.url)] }]] : [])))
+  return Object.fromEntries(
+    (ws?.body.repos ?? []).flatMap((r) => {
+      const path = r.pin ? copyDirFor(r.url, copiesRoot()) : clones[repoKey(r.url)]
+      return path && existsSync(r.pin ? join(path, '.git') : path) ? [[r.id, { path }]] : []
+    })
+  )
 }
 const active = (): ProjectConfig | null => (ws ? ws.project(deviceRepos()) : null)
-const env = (): string => getSettings().environment
+// The environment picked on this device, of the open workspace's (the top one when the pick isn't one of
+// them). The code is the same in every environment, so reads are filed once (READS); what outside services
+// report (errors, cost) is filed per environment, and the map shows the environment's own nodes and lines.
+const environment = (): Environment => pickEnvironment(environmentsOf(active()?.environments), getSettings().environment)
+const env = (): string => environment().id
+const READS = 'default'
+
+// Floodlight's own copies of repos mapped from their URL alone (pinned, read only): one per repo, holding
+// the pinned commit, fetched on each device whose git can reach the repo. Gone when the repo leaves the
+// workspace or is unpinned.
+const copiesRoot = (): string => join(app.getPath('userData'), 'copies')
+const isCopy = (path?: string): boolean => !!path && projects.samePath(dirname(path), copiesRoot())
+// Deleted in the background, a few tries apart: a read may still have git working in it for a moment.
+function dropCopy(path?: string, tries = 5): void {
+  if (!isCopy(path)) return
+  void rm(path!, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).then(
+    () => log.info(`copy: removed ${path}`),
+    (err) => {
+      if (tries > 1) setTimeout(() => dropCopy(path, tries - 1), 3000)
+      else log.warn(`copy: couldn't remove ${path}: ${(err as Error).message}`)
+    }
+  )
+}
+// Makes this device's copy of a pinned repo hold its commit. A device whose git can't reach the repo isn't
+// asked again for a while (each read would otherwise try): the map shows without the code's live data.
+const pinFailed = new Map<string, { at: number; error: string }>()
+async function ensurePin(r: { url?: string; git: { remote?: string; branch?: string }; pin?: string }): Promise<string> {
+  const url = r.url ?? r.git.remote ?? ''
+  const key = `${url}@${r.pin}`
+  const failed = pinFailed.get(key)
+  if (failed && Date.now() - failed.at < 10 * 60_000) throw new Error(failed.error)
+  const dir = copyDirFor(url, copiesRoot())
+  try {
+    await fetchCommit(url, r.pin!, r.git.branch, dir)
+    pinFailed.delete(key)
+    return dir
+  } catch (err) {
+    pinFailed.set(key, { at: Date.now(), error: (err as Error).message })
+    throw err
+  }
+}
 
 // Remembers where repos are cloned on this device (never in the workspace file).
 function rememberClones(device: Record<string, DeviceRepo>): void {
@@ -148,7 +233,7 @@ function rememberClones(device: Record<string, DeviceRepo>): void {
   let changed = false
   for (const [id, d] of Object.entries(device)) {
     const r = ws.body.repos.find((x) => x.id === id)
-    if (r && d.path && clones[repoKey(r.url)] !== d.path) (clones[repoKey(r.url)] = d.path), (changed = true)
+    if (r && d.path && !r.pin && !isCopy(d.path) && clones[repoKey(r.url)] !== d.path) (clones[repoKey(r.url)] = d.path), (changed = true)
   }
   if (changed) saveSettings({ clones })
 }
@@ -249,15 +334,129 @@ function applyProject(config: ProjectConfig, origin: Origin): { ok: true; config
   const issues = projects.problems(config, config.id)
   if (issues.length) return { error: issues.join('\n') }
   rememberClones(ws.apply(projects.normalize(config), origin))
+  void refreshServices() // runs when a link to an outside service, or which extensions are on, changed
   return { ok: true, config: active()! }
 }
 
 function currentSnapshot(): { snapshot: Snapshot | null; drift: Drift | null } {
   const p = active()
-  const latest = p ? projects.latestSnapshot(p.id, env()) : null
+  const latest = p ? projects.latestSnapshot(p.id, READS) : null
   if (!p || !latest) return { snapshot: null, drift: null }
-  return { snapshot: latest, drift: drift(projects.previousSnapshot(p.id, env()), latest) }
+  const r = servicesFor(p)
+  if (!r || r.sig !== serviceSig(p)) void refreshServices()
+  return { snapshot: shown(p, latest, r?.results), drift: drift(projects.previousSnapshot(p.id, READS), latest) }
 }
+// A read as the window shows it: the picked environment's nodes and lines, with its services' numbers.
+function shown(p: ProjectConfig, read: Snapshot, results: ServiceResults | undefined): Snapshot {
+  return withShots(p, withServices(forEnvironment(read, p, env()), results))
+}
+
+// ---- screenshots (on demand) ----
+// Taken when asked, page by page, at each web app's address in the picked environment; kept on this
+// device by environment and laid over the read like the services' numbers.
+type ShotsState = { nodes: Record<string, ScreenshotsNode>; at: number }
+const shotsOn = (p: ProjectConfig): boolean => enabledExtensions(p.extensions?.off, p.extensions?.on).has('screenshots')
+function withShots(p: ProjectConfig, snap: Snapshot): Snapshot {
+  if (!shotsOn(p)) return snap
+  const s = projects.latestShots<ShotsState>(p.id, env())
+  return {
+    ...snap,
+    surfaces: snap.surfaces.map((x) => {
+      const ext = s?.nodes[x.id] ? { ...x.ext, screenshots: s.nodes[x.id] } : x.ext
+      // A web app with no address in this environment: it says so where its screenshots would be.
+      const hasPages = x.ext?.pages?.pages.some((pg) => pg.kind === 'page')
+      const at = environment()
+      if (hasPages && !addressOf(p, p.sections.find((c) => c.id === x.id), at.id)) return { ...x, ext: { ...ext, needs: { ...ext?.needs, screenshots: `No address for ${at.name}` } } }
+      return ext === x.ext ? x : { ...x, ext }
+    }),
+    ext: { ...(snap.ext ?? { ran: [] }), ran: [...new Set([...(snap.ext?.ran ?? []), 'screenshots' as const])], ...(s ? { screenshots: { environment: env(), at: s.at } } : {}) }
+  }
+}
+const shooting = new Set<string>()
+// A web app's pages, now. Returns what was taken, or why nothing was.
+async function screenshotNode(node: string): Promise<{ node: string; taken: number; failed: { route: string; error: string }[] } | { error: string }> {
+  const p = active()
+  if (!p) return { error: 'No workspace is open.' }
+  if (!shotsOn(p)) return { error: 'Screenshots is off for this workspace: turn it on in its configuration (Extensions).' }
+  const c = p.sections.find((x) => x.id === node)
+  if (!c) return { error: `No node "${node}".` }
+  const at = environment()
+  const base = addressOf(p, c, at.id)?.url
+  if (!base) return { error: `${c.name} has no address in ${at.name} yet: give it or its deployment one in its pane, or set_node_url / set_deployments.` }
+  const surface = currentSnapshot().snapshot?.surfaces.find((s) => s.id === node)
+  const pages = surface?.ext?.pages?.pages ?? []
+  if (!pages.some((x) => x.kind === 'page')) return { error: `No pages found in ${c.name}'s code.` }
+  if (shooting.has(node)) return { error: `${c.name}'s screenshots are being taken already.` }
+  shooting.add(node)
+  try {
+    const result = await takeScreenshots(base, pages, projects.shotsDir(p.id, at.id), (done, of) => send('shots-progress', { node, done, of }))
+    const was = projects.latestShots<ShotsState>(p.id, at.id) ?? { nodes: {}, at: 0 }
+    projects.saveShots(p.id, at.id, { nodes: { ...was.nodes, [node]: result }, at: Date.now() })
+    send('snapshot', currentSnapshot())
+    const failed = result.shots.filter((s) => s.error).map((s) => ({ route: s.route, error: s.error! }))
+    return { node, taken: result.shots.length - failed.length, failed }
+  } finally {
+    shooting.delete(node)
+    send('shots-progress', { node, done: 0, of: 0 })
+  }
+}
+ipcMain.handle('screenshots:take', (_e, node: string) => screenshotNode(node))
+ipcMain.handle('screenshots:image', (_e, key: string) => {
+  const p = active()
+  return p ? shotImage(projects.shotsDir(p.id, env()), key) : null
+})
+ipcMain.handle('screenshots:signIn', async (_e, node: string) => {
+  const p = active()
+  const base = p && addressOf(p, p.sections.find((x) => x.id === node), env())?.url
+  if (base) await signIn(base, win ?? undefined)
+})
+ipcMain.handle('screenshots:signOut', () => signOut())
+
+// What the extensions that read outside services found (cost, performance, errors), by workspace: kept
+// in memory and on disk, and laid over the read shown. Refreshed after each read (at most every few
+// minutes), every quarter of an hour, and at once when what they depend on changes: which are on, the
+// nodes' links to the services, or this device's connections.
+type ServiceState = { sig: string; results: ServiceResults }
+const services = new Map<string, ServiceState>()
+let refreshing: Promise<void> | null = null
+const SERVICE_EVERY = 15 * 60_000
+const SERVICE_AT_MOST = 3 * 60_000
+const serviceSig = (p: ProjectConfig): string =>
+  JSON.stringify([p.extensions?.on ?? [], p.sections.filter((c) => c.resources?.length || c.notIn?.length).map((c) => [c.id, c.resources, c.notIn]), getConnection('sentry')?.org ?? null, environment()])
+const servicesFor = (p: ProjectConfig): ServiceState | undefined => {
+  const key = `${p.id}/${env()}`
+  if (!services.has(key)) {
+    const saved = projects.latestServices<ServiceState>(p.id, env())
+    if (saved) services.set(key, saved)
+  }
+  return services.get(key)
+}
+const credential = async (key: string): Promise<string | undefined> => {
+  const c = getConnection(key)
+  return c ? JSON.stringify(c) : undefined
+}
+// force: now, even when the last refresh was moments ago (a connection or a link just changed).
+async function refreshServices(force = false): Promise<void> {
+  if (refreshing) return refreshing
+  const p = active()
+  const was = p ? servicesFor(p) : undefined
+  if (!force && p && was && was.sig === serviceSig(p) && Date.now() - was.results.at < SERVICE_AT_MOST) return
+  refreshing = (async () => {
+    const latest = p ? projects.latestSnapshot(p.id, READS) : null
+    if (!p || !latest) return
+    const at = environment()
+    const fresh = await runServiceExtensions(p, forEnvironment(latest, p, at.id), credential, at)
+    const next: ServiceState = { sig: serviceSig(p), results: keepLastGood(fresh, was?.results, enabledExtensions(p.extensions?.off, p.extensions?.on)) }
+    if (at.id !== env()) return // switched while it ran: the new one refreshes itself
+    services.set(`${p.id}/${at.id}`, next)
+    projects.saveServices(p.id, at.id, next)
+    send('snapshot', currentSnapshot())
+  })()
+    .catch((err) => log.error('services: refresh failed', err))
+    .finally(() => (refreshing = null))
+  return refreshing
+}
+setInterval(() => void refreshServices(), SERVICE_EVERY)
 
 // ---- live data: reading the code ----
 // Every minute, on focus, on switching workspace and when the structure changes: watched repos' structure
@@ -274,7 +473,7 @@ const setWatch = (w: WatchState): void => {
 }
 const signature = (p: ProjectConfig): string =>
   createHash('sha1')
-    .update(JSON.stringify({ s: p.sections, k: p.kindRules, e: p.edges, r: p.repos.map((r) => [r.id, r.path, r.git.branch]) }))
+    .update(JSON.stringify({ s: p.sections, k: p.kindRules, e: p.edges, x: [p.extensions?.off ?? [], p.extensions?.on ?? []], r: p.repos.map((r) => [r.id, r.path, r.git.branch]) }))
     .digest('hex')
 
 async function check(): Promise<void> {
@@ -297,9 +496,19 @@ async function check(): Promise<void> {
       }
     }
     const p = active()!
-    const latest = projects.latestSnapshot(p.id, env())
+    const latest = projects.latestSnapshot(p.id, READS)
     const targets: { repo: RepoRef; target?: Target }[] = []
     for (const r of p.repos) {
+      if (r.pin) {
+        try {
+          const path = await ensurePin(r)
+          targets.push({ repo: { ...r, path, available: true }, target: { sha: r.pin, branch: r.git.branch ?? '', via: 'remote' } })
+        } catch (err) {
+          notes.push(`${r.name}: ${(err as Error).message}`)
+          targets.push({ repo: r })
+        }
+        continue
+      }
       if (!r.available) {
         notes.push(`${r.name} isn't cloned on this device`)
         targets.push({ repo: r })
@@ -341,9 +550,10 @@ async function check(): Promise<void> {
       }
       if (keep.size) saveCache(projects.cachePath(p.id), cache, keep, added)
       const next = mergeSnapshots(p, parts, sig, shas)
-      const prev = projects.saveSnapshot(p.id, env(), next)
+      const prev = projects.saveSnapshot(p.id, READS, next)
       log.info(`read: ${p.name}, ${p.repos.length} repo(s), ${next.surfaces.length} sections in ${Date.now() - t0} ms`)
-      send('snapshot', { snapshot: next, drift: drift(prev, next) })
+      send('snapshot', { snapshot: shown(p, next, servicesFor(p)?.results), drift: drift(prev, next) })
+      void refreshServices()
     }
     setWatch({ ...base, note: notes.join('; ') || undefined, state: 'idle', sha: first?.sha, checkedAt: Date.now() })
   } catch (err) {
@@ -358,19 +568,15 @@ async function check(): Promise<void> {
   }
 }
 
-// One read per repo, as one: sections, what's inside them, tests and gaps from each; the lines are the
+// One read per repo, as one: sections, what's inside them, and each extension's data and findings; the lines are the
 // workspace's (between repos too) and the ones Floodlight draws from each repo's tests.
 function mergeSnapshots(p: ProjectConfig, parts: Snapshot[], sig: string, shas: Record<string, string>): Snapshot {
   const surfaces: Surface[] = []
   let other: Surface | undefined
   for (const s of parts.flatMap((x) => x.surfaces)) {
     if (s.id !== '_other') surfaces.push(s)
-    else if (!other) other = { ...s, tests: { ...s.tests }, files: { ...s.files }, specs: [...(s.specs ?? [])] }
-    else {
-      for (const [k, n] of Object.entries(s.tests)) other.tests[k as Kind] = (other.tests[k as Kind] ?? 0) + (n ?? 0)
-      for (const [k, n] of Object.entries(s.files ?? {})) other.files![k as Kind] = (other.files![k as Kind] ?? 0) + (n ?? 0)
-      other.specs!.push(...(s.specs ?? []))
-    }
+    else if (!other) other = s
+    else other = { ...other, ext: mergeNodeExtensions(other.ext ?? {}, s.ext ?? {}) }
   }
   if (other) surfaces.push(other)
   const ids = new Set(surfaces.map((s) => s.id))
@@ -383,12 +589,12 @@ function mergeSnapshots(p: ProjectConfig, parts: Snapshot[], sig: string, shas: 
     ...(first?.commit ? { commit: first.commit, sha: first.sha } : {}),
     via: first?.via ?? 'none',
     version: SCAN_VERSION,
-    tests: parts.flatMap((x) => x.tests ?? []),
     takenAt: Date.now(),
     surfaces,
     children: Object.assign({}, ...parts.map((x) => x.children ?? {})),
     edges: [...p.edges.filter((e) => ids.has(e.from) && ids.has(e.to)), ...parts.flatMap((x) => x.edges.filter((e) => e.auto))],
-    gaps: parts.flatMap((x) => x.gaps),
+    ext: mergeExtensionData(parts.map((x) => x.ext)),
+    findings: parts.flatMap((x) => x.findings ?? []),
     configSig: sig,
     repoShas: shas
   }
@@ -420,6 +626,7 @@ function workspaceInfo(): WorkspaceInfo {
       mode: r.mode ?? 'readonly',
       ...(r.file ? { file: r.file } : {}),
       clonedHere: r.available ? r.path : null,
+      ...(r.pin ? { pin: r.pin, copy: r.available } : {}),
       ...(r.commit ? { mappedFrom: r.commit } : {}),
       mapped: !!r.mapped,
       nodes: p!.sections.filter((x) => x.repo === r.id && x.source === 'detected').length,
@@ -430,6 +637,36 @@ function workspaceInfo(): WorkspaceInfo {
     knownWorkspaces: s.workspaces
   }
 }
+// A repo read from its URL alone: pinned to its branch's latest commit, which is fetched here now.
+async function pinLatest(id: string): Promise<RepoInfo & { commit: string }> {
+  const r = active()?.repos.find((x) => x.id === id)
+  if (!r) throw new Error(`No repo "${id}".`)
+  const { sha } = await latestCommit(r.url ?? r.git.remote ?? '', r.git.branch)
+  await ensurePin({ ...r, pin: sha })
+  wsOps.setRepository(id, { pin: sha })
+  ws?.save(`Read ${r.name} at ${sha.slice(0, 7)}`)
+  return { ...repoInfo(id), commit: sha }
+}
+// A repo's code on this device and the commit to read it at: a pinned repo's copy (fetched if it isn't
+// yet), or the person's clone at the commit last read.
+async function codeOf(ref: string): Promise<{ dir: string; sha: string; repo: RepoRef }> {
+  const p = active()
+  const r = p?.repos.find((x) => x.id === ref || x.url === ref)
+  if (!p || !r) throw new Error(`No repo "${ref}" in the workspace. Repos: ${p?.repos.map((x) => x.id).join(', ') || 'none'}.`)
+  if (r.pin) return { dir: await ensurePin(r), sha: r.pin, repo: r }
+  if (!r.available) throw new Error(`${r.name} has no code on this device: it isn't cloned here and isn't pinned (add it from its URL alone to have Floodlight fetch it).`)
+  const read = projects.latestSnapshot(p.id, READS)?.repoShas?.[r.id]
+  const sha = read && /^[0-9a-f]{40}$/.test(read) ? read : await run(r.path, ['rev-parse', 'HEAD'])
+  return { dir: r.path, sha, repo: r }
+}
+// Reads now (when anything changed since the last read) and waits for it: what a tool returns is current.
+async function readNow(): Promise<Snapshot | null> {
+  await check()
+  while (checking) await new Promise((r) => setTimeout(r, 150))
+  const p = active()
+  return p ? projects.latestSnapshot(p.id, READS) : null
+}
+
 const wsOps: WorkspaceOps = {
   info: workspaceInfo,
   createWorkspace,
@@ -438,7 +675,7 @@ const wsOps: WorkspaceOps = {
     if (!p) throw new Error('No workspace is open.')
     const name = r.name || r.url.replace(/\.git$/, '').split(/[/:\\]/).pop() || 'repo'
     const id = freeRepoId(name, new Set(p.repos.map((x) => x.id)))
-    const res = applyProject({ ...p, repos: [...p.repos, { id, name, path: r.clonePath ?? '', git: { remote: r.url, ...(r.branch ? { branch: r.branch } : {}) }, url: r.url, mode: r.mode }] }, 'app')
+    const res = applyProject({ ...p, repos: [...p.repos, { id, name, path: r.clonePath ?? '', git: { remote: r.url, ...(r.branch ? { branch: r.branch } : {}) }, url: r.url, mode: r.pin ? 'readonly' : r.mode, ...(r.pin ? { pin: r.pin } : {}) }] }, 'app')
     if ('error' in res) throw new Error(res.error)
     ws!.save(`Added the repo ${name}`)
     return repoInfo(id)
@@ -447,6 +684,7 @@ const wsOps: WorkspaceOps = {
     const p = active()
     const r = p?.repos.find((x) => x.id === id)
     if (!p || !r) throw new Error(`No repo "${id}".`)
+    if (patch.pin === null && r.pin) dropCopy(copyDirFor(r.url ?? r.git.remote ?? '', copiesRoot()))
     if (patch.clonePath !== undefined) {
       const clones = { ...getSettings().clones }
       if (patch.clonePath) clones[repoKey(r.url ?? r.git.remote ?? '')] = patch.clonePath
@@ -458,6 +696,7 @@ const wsOps: WorkspaceOps = {
       ...(patch.name ? { name: patch.name } : {}),
       ...(patch.mode ? { mode: patch.mode } : {}),
       path: patch.clonePath === undefined ? r.path : (patch.clonePath ?? ''),
+      ...(patch.pin !== undefined ? { pin: patch.pin ?? undefined, ...(patch.pin ? { mode: 'readonly' as const } : {}) } : {}),
       git: { ...r.git, ...(patch.branch !== undefined ? { branch: patch.branch ?? undefined } : {}) }
     }
     const res = applyProject({ ...p, repos: p.repos.map((x) => (x.id === id ? next : x)) }, 'app')
@@ -466,6 +705,13 @@ const wsOps: WorkspaceOps = {
     return repoInfo(id)
   },
   recordRead: (repo, commit) => ws?.recordRead(repo, commit),
+  latestCommit,
+  pinLatest,
+  codeOf: async (ref) => {
+    const { dir, sha, repo } = await codeOf(ref)
+    return { dir, sha, repo: repo.id }
+  },
+  readNow,
   saveChanges: (note) => (ws ? ws.save(note) : { unchanged: true }),
   openPullRequest: async (repo, title, body) => {
     const r = active()?.repos.find((x) => x.id === repo)
@@ -515,10 +761,41 @@ ipcMain.handle('settings:save', (_e, update: Partial<Settings>) => {
   const { workspaces: _w, clones: _c, apiKey: _k, ...rest } = update
   const s = saveSettings(rest)
   applyMcp()
-  if (update.environment) void check()
+  if (update.theme) applyTheme()
+  if (update.environment) send('snapshot', currentSnapshot()) // its nodes now, and its services' numbers (refreshed if old)
   return s
 })
 ipcMain.handle('settings:openData', () => shell.openPath(app.getPath('userData')))
+
+// ---- connections to outside services (this device only) ----
+// The window learns whether Sentry is connected and to which organization, never the token.
+const sentryStatus = (): SentryStatus => {
+  const c = getConnection('sentry')
+  return c ? { connected: true, org: c.org, url: c.url } : { connected: false }
+}
+ipcMain.handle('sentry:status', () => sentryStatus())
+// Any plugin's connection, from the fields it declares: checked against the service before it's kept.
+ipcMain.handle('connection:status', (_e, id: string) => connectionStatus(id))
+ipcMain.handle('connection:connect', async (_e, id: string, values: Record<string, string>) => {
+  const r = await connect(id, values)
+  if (!('error' in r)) void refreshServices(true)
+  return r
+})
+ipcMain.handle('connection:disconnect', (_e, id: string) => {
+  setConnection(id, null)
+  void refreshServices(true)
+  return connectionStatus(id)
+})
+ipcMain.handle('sentry:projects', async (): Promise<SentryProjectRef[] | { error: string }> => {
+  const c = getConnection('sentry') as SentryConnection | null
+  if (!c) return { error: 'Sentry isn\'t connected on this device.' }
+  try {
+    return (await listProjects(c)).map(({ slug, name, platform }) => ({ slug, name, ...(platform ? { platform } : {}) }))
+  } catch (err) {
+    return { error: (err as Error).message }
+  }
+})
+ipcMain.handle('services:refresh', () => refreshServices(true))
 ipcMain.handle('settings:setApiKey', (_e, key: string | null) => {
   setApiKey(key?.trim() || null)
   return getSettings()
@@ -635,9 +912,12 @@ ipcMain.handle('workspace:locate', (_e, file: string) => {
 ipcMain.handle('workspace:info', () => workspaceInfo())
 
 // Repos: connect one (then Claude maps it), change one, take one out; a watched repo's file history.
-ipcMain.handle('repo:connect', async (_e, r: { url: string; name?: string; branch?: string; mode: 'watched' | 'readonly'; clonePath?: string }, launch: boolean) => {
+ipcMain.handle('repo:connect', async (_e, r: { url: string; name?: string; branch?: string; mode: 'watched' | 'readonly'; clonePath?: string; fromUrl?: boolean }, launch: boolean) => {
   try {
-    const added = wsOps.addRepository(r)
+    // From its URL alone: its latest commit, fetched before it's added (a repo git can't reach adds nothing).
+    const latest = r.fromUrl ? await latestCommit(r.url, r.branch) : undefined
+    if (latest) await ensurePin({ url: r.url, git: { remote: r.url, branch: r.branch }, pin: latest.sha })
+    const added = wsOps.addRepository({ ...r, ...(latest ? { pin: latest.sha, mode: 'readonly' as const } : {}) })
     const prompt = handoffPrompt('add_repository', added.id)
     const run = launch ? await launchClaude(prompt, added.clonedHere ?? app.getPath('home')) : { launched: false }
     return { repo: added, prompt, ...run }
@@ -645,7 +925,15 @@ ipcMain.handle('repo:connect', async (_e, r: { url: string; name?: string; branc
     return { error: (err as Error).message }
   }
 })
-ipcMain.handle('repo:update', (_e, id: string, patch: { name?: string; branch?: string | null; mode?: 'watched' | 'readonly'; clonePath?: string | null }) => {
+// A repo read from its URL alone: pinned to its branch's latest commit, fetched into Floodlight's copy.
+ipcMain.handle('repo:pinLatest', async (_e, id: string) => {
+  try {
+    return await pinLatest(id)
+  } catch (err) {
+    return { error: (err as Error).message }
+  }
+})
+ipcMain.handle('repo:update', (_e, id: string, patch: { name?: string; branch?: string | null; mode?: 'watched' | 'readonly'; clonePath?: string | null; pin?: null }) => {
   try {
     const out = wsOps.setRepository(id, patch)
     ws?.save()
@@ -657,6 +945,8 @@ ipcMain.handle('repo:update', (_e, id: string, patch: { name?: string; branch?: 
 ipcMain.handle('repo:remove', (_e, id: string) => {
   const p = active()
   if (!p) return { error: 'No workspace is open.' }
+  const gone = p.repos.find((r) => r.id === id)
+  if (gone?.pin) dropCopy(copyDirFor(gone.url ?? gone.git.remote ?? '', copiesRoot()))
   const res = applyProject({ ...p, repos: p.repos.filter((r) => r.id !== id), sections: p.sections.filter((s) => s.repo !== id || s.source === 'user'), kindRules: p.kindRules.filter((k) => k.repo !== id) }, 'mcp')
   ws?.save(`Took the repo ${id} out`)
   return res
@@ -757,6 +1047,19 @@ function applyMcp(): void {
       ...wsOps,
       project: () => active(),
       snapshot: () => currentSnapshot().snapshot,
+      screenshot: (node) => screenshotNode(node),
+      environment: () => env(),
+      sentry: () => { const c = getConnection('sentry'); return c ? { connected: true, org: c.org } : { connected: false } },
+      connected: (id) => connectionStatus(id).connected,
+      connectLink: (e) => connectPages.request(e.connection, e.service, EXTENSIONS.find((x) => x.id === e.plugin)!.connection!),
+      openConfigure: (plugin) => {
+        if (!win || win.isDestroyed()) return false
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+        win.webContents.send('open-configure', plugin)
+        return true
+      },
       layout: () => ws?.body.layout ?? emptyLayout(),
       // The same saves as the window's, routed as Claude's (structure to the repo's snapshot or pull
       // request); the window is told by the workspace, so it shows the change at once.
@@ -839,4 +1142,5 @@ app.on('window-all-closed', () => app.quit())
 app.on('will-quit', () => {
   ws?.save() // what's waiting for a quiet spell goes to the file now
   mcp?.stop()
+  connectPages.stop()
 })

@@ -1,0 +1,121 @@
+/* Light mode: the same graphite-and-lime scheme as dark, on warm light-grey paper. Set by hand
+   (scripts/theme-colors.mjs leaves this file alone); greys and dark tints in components follow theme.css.
+
+   The rules, as a light theme with a neon accent needs them:
+   - Lime is the accent surface: fills, chips, active items and buttons stay #c8f250 with graphite on them.
+   - Text is never lime (it can't be read on paper): what's lime text in dark is graphite ink here.
+   - Lime lines and borders keep the lime, with a thin graphite edge so they hold on paper.
+   - Amber, red and blue keep their hue; their text goes a step deeper so it reads. No other colors. */
+:root.light {
+  color-scheme: light;
+  --background: #e9e9e4;
+  --foreground: #1b1b19;
+  --card: #f3f3ef;
+  --card-foreground: #1b1b19;
+  --popover: #f5f5f1;
+  --popover-foreground: #1b1b19;
+  --secondary: #dcdcd5;
+  --secondary-foreground: #1b1b19;
+  --accent: #dcdcd5;
+  --accent-foreground: #1b1b19;
+  --border: #d0d0c8;
+  --input: #c4c4bc;
+  --ring: #6f8530;
+  --sidebar: #dfdfd8;
+  --sidebar-foreground: #2c2c29;
+  --sidebar-accent: #d2d2ca;
+  --sidebar-accent-foreground: #1b1b19;
+  --sidebar-border: #cfcfc7;
+  --primary: #c8f250;
+  --primary-foreground: #0e1400;
+  --sidebar-primary: #c8f250;
+  --sidebar-primary-foreground: #0e1400;
+
+  --ink: #1b1b19; /* lime text's stand-in */
+  --edge: rgb(27 27 25 / 0.55); /* the graphite edge on lime lines and borders */
+}
+
+/* Lime text → graphite ink (text-lime, its hover and open states, and the lime written as a literal). */
+:root.light :is([class*='text-lime'], [class*='text-primary']:not([class*='text-primary-foreground']), [class*='text-[var(--c-c8f250)]'], [class*='text-[var(--c-a9c65a)]'], [class*='text-[var(--c-ddfb85)]']) {
+  color: var(--ink);
+}
+:root.light a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--color-lime-dim);
+  text-underline-offset: 2px;
+}
+
+/* Lime tints (selected rows, picked chips): a clear lime wash rather than a faint one, graphite on it. */
+:root.light [class*='bg-lime/'] {
+  background-color: color-mix(in oklab, var(--color-lime) 45%, transparent);
+}
+
+/* Lime borders: kept, with a graphite edge so they read on paper. */
+:root.light [class*='border-lime']:not([class*='border-lime-dim']) {
+  box-shadow: 0 0 0 1px var(--edge);
+}
+
+/* The map's lines: lime, blue and grey as in dark, with a thin graphite edge. */
+:root.light .react-flow__edges,
+:root.light .flow-line {
+  filter: drop-shadow(0 0 0.6px var(--edge));
+}
+:root.light .flow .flow-line.picked {
+  filter: drop-shadow(0 0 0.6px var(--edge)) drop-shadow(0 0 5px rgb(200 242 80 / 0.9));
+}
+
+/* Amber, red and blue text: the same hues, a step deeper. */
+:root.light :is(.text-warn, [class*='text-[var(--c-f2b950)]'], [class*='text-[var(--c-f2c94c)]']) {
+  color: #a86a00;
+}
+:root.light :is(.text-bad, .text-destructive, [class*='text-[var(--c-ff7a6b)]'], [class*='text-[var(--c-f0a0a0)]']) {
+  color: #c93a26;
+}
+:root.light :is(.text-mocked, [class*='text-[var(--c-8ab4ff)]']) {
+  color: #2f68d8;
+}
+
+/* Dark wrappers: lime looks its best on graphite, as in dark. Where lime marks what's on or picked, it
+   sits in a graphite wrapper with lime text, rather than lime text on paper. */
+:root.light {
+  --wrap: #1d1d1b; /* graphite */
+  --wrap-hover: #2c2c29;
+}
+/* Primary buttons: graphite, lime text. */
+:root.light [data-slot='button'][class*='bg-primary'] {
+  background-color: var(--wrap);
+  color: var(--color-lime);
+}
+:root.light [data-slot='button'][class*='bg-primary']:hover:not(:disabled) {
+  background-color: var(--wrap-hover);
+}
+/* Chips that are on (lime fill with dark text in dark): graphite pill, lime text. */
+:root.light [class*='bg-lime'][class*='text-primary-foreground'] {
+  background-color: var(--wrap);
+  border-color: var(--wrap);
+  color: var(--color-lime);
+  box-shadow: none;
+}
+/* Segmented controls: the picked one is a graphite pill with lime text. */
+:root.light [data-state='on'][class*='data-[state=on]:text-lime'] {
+  background-color: var(--wrap);
+  color: var(--color-lime);
+}
+/* Lime on a dark lime tint in dark (map toolbar buttons, picked sub-nav, picked filters): stays dark. */
+:root.light :is([class*='bg-lime-bg'], [class*='bg-lime/'], [class*='bg-[var(--c-0e1208)]'], [class*='bg-[var(--c-1d2410)]'], [class*='bg-[var(--c-12160a)]'], [class*='bg-[var(--c-10140a)]'], [class*='bg-[var(--c-151a08)]'])[class*='text-lime']:not(nav[aria-label='Main'] *) {
+  background-color: var(--wrap);
+  color: var(--color-lime);
+}
+/* The logo: its lime tile, with a graphite border. */
+:root.light .fl-logo {
+  box-shadow: 0 0 0 1.5px var(--wrap);
+}
+/* The environment stack: the picked wafer stays neon lime, with a graphite border. */
+:root.light .fl-wafer-on {
+  stroke: var(--wrap);
+}
+/* The workspace's status dot, and each workspace's dot in the sidebar: a graphite border. */
+:root.light :is(.fl-status-dot, .fl-ws-dot) {
+  box-shadow: 0 0 0 1.5px var(--wrap);
+}

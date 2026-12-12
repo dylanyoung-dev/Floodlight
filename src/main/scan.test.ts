@@ -1,3 +1,4 @@
+import { coverageOf, reachOf, testsOf } from '../shared/extensions'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
@@ -159,10 +160,10 @@ describe('scanRepo', () => {
     )
     expect(snap.surfaces.map((s) => s.id)).not.toContain('off')
     const by = Object.fromEntries(snap.surfaces.map((s) => [s.id, s]))
-    expect(by.web.tests).toEqual({ unit: 3, smoke: 1 })
-    expect(by.clerk.tests).toEqual({ unit: 2 })
-    expect(by.clerk.reach).toEqual({ mocked: 1 })
-    expect(by.stripe.reach).toEqual({ real: 1 })
+    expect(testsOf(by.web)).toEqual({ unit: 3, smoke: 1 })
+    expect(testsOf(by.clerk)).toEqual({ unit: 2 })
+    expect(reachOf(by.clerk)).toEqual({ mocked: 1 })
+    expect(reachOf(by.stripe)).toEqual({ real: 1 })
   })
 
   it('skips nested checkouts such as git worktrees', () => {
@@ -172,7 +173,7 @@ describe('scanRepo', () => {
       '.claude/worktrees/x/apps/web/a.test.ts': "it('a', () => {})"
     })
     const snap = scanProject(project(repo, { sections: [section({ id: 'web', name: 'Web', layer: 'public', paths: ['apps/web'] })] }))
-    expect(snap.surfaces.map((s) => [s.id, s.tests])).toEqual([['web', { unit: 1 }]])
+    expect(snap.surfaces.map((s) => [s.id, testsOf(s)])).toEqual([['web', { unit: 1 }]])
   })
 })
 
@@ -204,7 +205,7 @@ describe('what is inside a section, and lines to datastores', () => {
       })
     )
     expect(snap.surfaces.map((s) => s.id)).toEqual(['app', 'pg'])
-    expect(snap.children?.app?.map((c) => [c.id, c.tests])).toEqual([
+    expect(snap.children?.app?.map((c) => [c.id, testsOf(c)])).toEqual([
       ['billing', { unit: 3 }],
       ['home', { unit: 1 }]
     ])
@@ -226,14 +227,14 @@ describe('coverage in a scan', () => {
         sections: [section({ id: 'web', name: 'Web', layer: 'public', paths: ['apps/web'] }), section({ id: 'pg', name: 'Postgres', layer: 'data', imports: ['pg'] })]
       })
     )
-    const by = Object.fromEntries(snap.surfaces.map((s) => [s.id, s.coverage]))
+    const by = Object.fromEntries(snap.surfaces.map((s) => [s.id, coverageOf(s)]))
     expect(by.web).toEqual({ files: 3, tested: 1, untested: ['apps/web/lib/b.ts', 'apps/web/lib/c.ts'] })
     expect(by.pg).toEqual({ files: 2, tested: 1, untested: ['apps/web/lib/b.ts'] })
   })
 })
 
 describe('drift', () => {
-  const snap = (unit: number): Snapshot => ({ repo: 'r', repoPath: '/r', takenAt: 0, surfaces: [{ id: 'a', name: 'A', layer: 'public', tests: { unit } }], edges: [], gaps: [] })
+  const snap = (unit: number): Snapshot => ({ repo: 'r', repoPath: '/r', takenAt: 0, surfaces: [{ id: 'a', name: 'A', layer: 'public', ext: { testing: { counts: { unit }, files: {}, specs: [] } } }], edges: [], findings: [] })
   it('reports moved counts by surface', () => {
     expect(drift(snap(10), snap(13))).toEqual({ a: { unit: 3 } })
   })

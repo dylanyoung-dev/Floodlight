@@ -1,5 +1,11 @@
-import type { Edge, LinkKind, LinkTiming, Audience, MapLayout, NodeCategory, NodeRole, ProjectConfig, SectionConfig, Snapshot, Surface, Tech } from '../shared/types'
-import { LINK_KINDS, timingOf, LAYERS, TECH_SERVICES, TECH_TYPES, categoryOf, total } from '../shared/types'
+import { testsOf, testFilesOf, coverageOf, type Coverage } from '../shared/extensions'
+import { addressOf, deploymentId, deploymentsOf, type Deployment } from '../shared/deployments'
+import type { ErrorsNode } from '../shared/extensions'
+import { environmentsOf } from '../shared/environments'
+import { activate, deactivate, EXTENSIONS, type ExtensionId } from '../shared/extensions'
+import { enabledExtensions } from './extensions'
+import type { Kind, KindRule, Edge, LinkKind, LinkTiming, Audience, MapLayout, NodeCategory, NodeRole, ProjectConfig, SectionConfig, Snapshot, Surface, Tech } from '../shared/types'
+import { KINDS, LINK_KINDS, timingOf, LAYERS, TECH_SERVICES, TECH_TYPES, categoryOf, total } from '../shared/types'
 import { BUILTIN_GROUPS, builtinGroupOf, targetOf } from '../shared/map'
 import { parseRoutes } from '../shared/openapi'
 import { applyGroups, checkSchema, mergeSchema, summaryOf, type NodeSchema } from '../shared/schema'
@@ -22,9 +28,21 @@ export interface MapOps {
   draft(): SavedFlow | null // the flow shown on the fly, not saved
   showFlow(flow: SavedFlow): void // shows it in the window at once, without saving it
   deleteFlow(id: string): boolean
+  sentry?(): { connected: boolean; org?: string } // this device's Sentry connection (never its token)
+  connected?(id: string): boolean // a plugin's service is connected on this device
+  screenshot?(node: string): Promise<unknown> // a web app's pages, now, in the picked environment
+  environment?(): string // the environment picked on this device (its id)
 }
 
 type Args = Record<string, unknown>
+// A node's errors for Claude: the totals and its top issues, and where they came from.
+const errorsSummary = (e: ErrorsNode): Record<string, unknown> => ({
+  last7Days: e.events,
+  weekBefore: e.previous,
+  users: e.users,
+  ...(e.source ? { source: e.source } : {}),
+  topIssues: e.issues.slice(0, 5).map((i) => ({ title: i.title, level: i.level, events: i.events, users: i.users, ...(i.id ? { id: i.id } : {}) }))
+})
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 const list = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.map(str).filter(Boolean) : undefined)
 const has = (a: Args, k: string): boolean => Object.prototype.hasOwnProperty.call(a, k) && a[k] !== undefined
@@ -105,6 +123,141 @@ export const MAP_TOOLS = [
         evidence: { type: 'array', items: { type: 'string' }, description: 'The files that show it, repo-relative.' },
       },
       required: ['id']
+    }
+  },
+  {
+    name: 'get_configuration',
+    description: "The workspace's configuration in one place: its name, its environments (top of the stack first, with their Sentry names), every extension (on or off, required, sample data), the test-kind rules for folders, and whether Sentry is connected on this device. Read it before changing any of them.",
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'rename_workspace',
+    description: 'Rename the open workspace.',
+    inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] }
+  },
+  {
+    name: 'set_environment_stack',
+    description: "Define the workspace's environments, the whole list in order: the top of the stack first (Production), down to the bottom (Dev). They're shared by every repo in the workspace: standardize on one set (Dev, UAT, Production) even when repos name them differently, and say so in each one's description if it helps. Keep an existing one's id to keep what's left out of it and its data; one without an id gets one from its name. An environment dropped from the list takes its notIn entries with it.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        environments: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: "An existing one's id (get_configuration); leave out for a new one." },
+              name: { type: 'string' },
+              sentry: { type: ['string', 'null'], description: 'Its name in Sentry (e.g. "production"), so Errors counts only its errors; null: every Sentry environment.' }
+            },
+            required: ['name']
+          }
+        }
+      },
+      required: ['environments']
+    }
+  },
+  {
+    name: 'set_extensions',
+    description: "Add extensions to the workspace or remove them, for everyone on it (get_configuration lists them all, by category). Adding one adds what it builds on (a plugin adds its base); removing one removes what builds on it. Required ones can't be removed. A plugin with needsConfiguration doesn't run until it's set up; a service connection (Sentry's token) is made by the person beside the plugin, never through you.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        on: { type: 'array', items: { type: 'string' }, description: 'Extension ids to turn on.' },
+        off: { type: 'array', items: { type: 'string' }, description: 'Extension ids to turn off.' }
+      }
+    }
+  },
+  {
+    name: 'set_test_kind_rule',
+    description: 'Say what kind of tests are under a folder (unit, smoke, regression, e2e…), and optionally which node they count toward instead of their folder\'s. The deepest matching folder wins. Replaces a rule for the same folder and repo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'The folder, repo-relative, e.g. tests/smoke.' },
+        kind: { type: 'string', enum: [...KINDS] },
+        node: { type: 'string', description: "Optional: count these tests toward this node instead of their folder's." },
+        repo: { type: 'string', description: 'Which repo; the first when left out.' }
+      },
+      required: ['path', 'kind']
+    }
+  },
+  {
+    name: 'remove_test_kind_rule',
+    description: 'Remove the test-kind rule for a folder.',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' }, repo: { type: 'string' } }, required: ['path'] }
+  },
+  {
+    name: 'set_deployment',
+    description: `Add or change a deployment: one thing built and shipped as a unit (a Vercel project, a Lambda stack, a Cloudflare Worker). Two Vercel projects are two deployments, even in one repo. Nodes name the deployments they ship in; a shared package bundled into two apps is in both. A deployment holds its host and its base address in each environment, which the nodes in it use (plus their path, set_node_url { path }), so set the address here once rather than on each node. Read them from vercel.json, Terraform, wrangler.toml, deploy workflows. Keep an id to change one; leave it out for a new one. nodes, when given, is the whole list of nodes in it.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        name: { type: 'string', description: 'e.g. "AmplifyUP app"; needed for a new one' },
+        host: { type: ['string', 'null'], description: 'Vercel, AWS, Cloudflare…' },
+        urls: { type: 'object', description: 'Its base address by environment id: { "default": "https://app.acme.com", "dev": "http://localhost:3000" }. null for an environment clears it.', additionalProperties: { type: ['string', 'null'] } },
+        nodes: { type: 'array', items: { type: 'string' }, description: 'node ids (get_map)' }
+      }
+    }
+  },
+  {
+    name: 'remove_deployment',
+    description: 'Remove a deployment; its nodes stay on the map, just no longer in it.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
+  },
+  {
+    name: 'set_node_url',
+    description: "A node's address in an environment, where Screenshots opens its pages. Usually the node's deployment has the base address (set_deployment) and the node needs at most its path under it (path: \"/api\"); give url only when it lives at an address of its own (https://shop.acme.com in Production, http://localhost:3000 in Dev), which wins over its deployment's. null clears either.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        environment: { type: 'string', description: "An environment id (get_configuration); the one picked on this device when left out. Only for url." },
+        url: { type: ['string', 'null'] },
+        path: { type: ['string', 'null'], description: 'its path under its deployment\'s address, the same in every environment' }
+      },
+      required: ['id']
+    }
+  },
+  {
+    name: 'take_screenshots',
+    description: "Open each page of a web app in a browser at its address in the environment picked on this device, and keep a picture of each. Needs the Screenshots extension on and the node's address (set_node_url). Pages behind a sign-in come back as 'sign in first': the person signs in once from the app (Pages → Sign in). Dynamic routes need an example path (from generateStaticParams, a spec, or set by hand).",
+    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
+  },
+  {
+    name: 'set_environments',
+    description: "Say which environments a node or a line is deployed in, so each environment's flow shows only what it has (Dev is often slimmer; UAT close to Production). Give a node's id, or a line's from and to. in: the environment ids it's in (get_workspace lists them, top of the stack first); every one when left out. The others leave it out.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'A node.' },
+        from: { type: 'string', description: 'Or a line: the node it starts at…' },
+        to: { type: 'string', description: '…and the one it ends at.' },
+        in: { type: 'array', items: { type: 'string' }, description: 'The environment ids it is in.' }
+      }
+    }
+  },
+  {
+    name: 'connect_service',
+    description: "Ask the person to connect a plugin's outside service on this device (plugin: 'sentry'), when get_configuration says it needsConfiguration. You never see or handle the secret: Floodlight asks your client to open its own page (MCP URL mode elicitation), where the person types it, or opens the plugin's Configure in the Floodlight window. Don't ask for a token in the chat, and don't accept one pasted there: send them to the page instead. Answers connected: true once it's done.",
+    inputSchema: {
+      type: 'object',
+      required: ['plugin'],
+      properties: { plugin: { type: 'string', description: "The plugin's id, from get_configuration (sentry)." } }
+    }
+  },
+  {
+    name: 'link_node_to_sentry',
+    description: "Link a node to its Sentry project, so the Errors extension shows that project's errors on it. Use the project's slug (find it with Sentry's own tools: find_projects). When several nodes share one project, give each a filter: a Sentry search that picks its part, such as transaction:/api/orders* or tags[service]:worker. project: '' unlinks it. Link the nodes running your own code (apps, APIs, workers); datastores and outside services have no Sentry project.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        project: { type: 'string', description: "The Sentry project's slug; '' to unlink." },
+        filter: { type: 'string', description: 'Optional Sentry search for the part of the project that is this node.' }
+      },
+      required: ['id', 'project']
     }
   },
   {
@@ -280,7 +433,7 @@ export const MAP_TOOLS = [
   }
 ]
 
-const pct = (c?: Surface['coverage']): number | null => (c?.files ? Math.round((c.tested / c.files) * 100) : null)
+const pct = (c?: Coverage): number | null => (c?.files ? Math.round((c.tested / c.files) * 100) : null)
 
 // A link as the tools show it: its ends, and whatever describes it.
 export function linkOut(e: Edge): Record<string, unknown> {
@@ -328,6 +481,18 @@ function linkDetails(a: Record<string, unknown>): Partial<Edge> {
   return out
 }
 
+// Thrown when a tool needs a service the person has to connect: the MCP server turns it into a URL mode
+// elicitation (Floodlight's own page), or opens the plugin's Configure in the window. Never a secret in Claude.
+export class NeedsConnection extends Error {
+  constructor(
+    public plugin: ExtensionId,
+    public connection: string,
+    public service: string
+  ) {
+    super(`${service} isn't connected on this device. The person connects it in Floodlight; never ask them for the token.`)
+  }
+}
+
 export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
   const project = ops.project()
   if (!project) throw new Error('Floodlight has no project open. Create one in the app first.')
@@ -351,9 +516,10 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       stack: c.tech?.stack ?? [],
       ...(c.blurb ? { blurb: c.blurb } : {}),
       ...(c.role ? { role: c.role } : {}),
+      ...(c.notIn?.length ? { notIn: c.notIn } : {}),
       category: categoryOf(c),
-      tests: s ? total(s.tests) : 0,
-      filesTestedPct: pct(s?.coverage),
+      tests: s ? total(testsOf(s)) : 0,
+      filesTestedPct: pct((s && coverageOf(s))),
       ...(project.repos.length > 1 && c.repo ? { repo: c.repo } : {}),
       ...(c.enabled ? {} : { onMap: false }),
       ...(c.basis === 'hand' || (c.source === 'user' && !c.basis) ? { addedByHand: true } : c.basis ? { basis: c.basis } : {})
@@ -443,6 +609,7 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
     case 'get_node': {
       const c = find(str(a.id))
       const s = counted.get(c.id)
+      const cov = s && coverageOf(s)
       const sch = ops.getSchema(c.id)
       return {
         ...node(c),
@@ -451,12 +618,25 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
         paths: c.paths ?? [],
         imports: c.imports ?? [],
         ...(c.note ? { foundBy: c.note } : {}),
-        testsByKind: s?.tests ?? {},
-        testFilesByKind: s?.files ?? {},
-        coverage: s?.coverage ? { files: s.coverage.files, tested: s.coverage.tested, untestedSample: (s.coverage.untested ?? []).slice(0, 20) } : null,
+        testsByKind: s ? testsOf(s) : {},
+        testFilesByKind: (s ? testFilesOf(s) : {}),
+        coverage: cov ? { files: cov.files, tested: cov.tested, untestedSample: (cov.untested ?? []).slice(0, 20) } : null,
         linesOut: (snap?.edges ?? []).filter((e) => e.from === c.id).map(linkOut),
         linesIn: (snap?.edges ?? []).filter((e) => e.to === c.id).map(linkOut),
-        inside: (snap?.children?.[c.id] ?? []).map((k) => ({ id: k.id, name: k.name, tests: total(k.tests) }))
+        inside: (snap?.children?.[c.id] ?? []).map((k) => ({ id: k.id, name: k.name, tests: total(testsOf(k)) })),
+        ...(c.resources?.length ? { linkedTo: c.resources } : {}),
+        ...(c.urls ? { urls: c.urls } : {}),
+        ...(c.deployments?.length ? { deployments: c.deployments } : {}),
+        ...(c.urlPath ? { path: c.urlPath } : {}),
+        ...(() => {
+          const at = ops.environment?.() ?? environmentsOf(project.environments)[0].id
+          const ad = addressOf(project, c, at)
+          return ad ? { address: { environment: at, url: ad.url, from: ad.from === 'node' ? 'its own' : `deployment ${ad.deployment!.id}` } } : {}
+        })(),
+        ...(s?.ext?.pages ? { pages: s.ext.pages.pages.map((p) => ({ route: p.route, kind: p.kind, ...(p.example ? { example: p.example } : {}), ...(p.protected ? { signedIn: true } : {}), ...(p.methods ? { methods: p.methods } : {}), ...(p.file ? { file: p.file } : {}) })) } : {}),
+        ...(s?.ext?.screenshots ? { screenshots: s.ext.screenshots.shots.map((x) => ({ route: x.route, ...(x.error ? { error: x.error } : { taken: new Date(x.at).toISOString() }) })) } : {}),
+        ...(s?.ext?.errors ? { errors: errorsSummary(s.ext.errors) } : {}),
+        ...(s?.ext?.needs && Object.keys(s.ext.needs).length ? { needs: s.ext.needs } : {}) // what each extension still needs on it before it shows anything
       }
     }
     case 'create_node': {
@@ -493,6 +673,204 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       if (l !== layout) ops.saveLayout(l)
       const odd = unknownStack(c.tech)
       return { updated: node(c), ...(odd.length ? { note: `No logo for ${odd.join(', ')}; shown as text.` } : {}) }
+    }
+    case 'get_configuration': {
+      const on = enabledExtensions(project.extensions?.off, project.extensions?.on)
+      // A plugin that can't run yet, and why: its connection is made by the person, on their device, beside
+      // the plugin in the workspace configuration (never through Claude); addresses can be set with set_node_url.
+      const needsSetup = (e: (typeof EXTENSIONS)[number]): string | undefined =>
+        e.connection && ops.connected && !ops.connected(e.connection.id)
+          ? `disabled: not connected to ${e.service} on this device; the person connects it beside the plugin (workspace configuration → Extensions)`
+          : undefined
+      return {
+        name: project.name,
+        environments: environmentsOf(project.environments).map((e) => ({ ...e, leftOut: project.sections.filter((c) => c.notIn?.includes(e.id)).map((c) => c.id) })),
+        deployments: (project.deployments ?? []).map((d) => ({ ...d, nodes: project.sections.filter((c) => deploymentsOf(c).includes(d.id)).map((c) => c.id) })),
+        extensions: EXTENSIONS.filter((e) => !e.planned).map((e) => ({ id: e.id, name: e.name, category: e.category, on: on.has(e.id), ...(e.plugsInto ? { pluginOf: e.plugsInto } : {}), ...(e.service ? { service: e.service } : {}), ...(e.required ? { required: true } : {}), ...(e.requires ? { needs: e.requires } : {}), ...(on.has(e.id) && needsSetup(e) ? { needsConfiguration: needsSetup(e) } : {}), what: e.description })),
+        testKindRules: project.kindRules.map((k) => ({ path: k.path, kind: k.kind, ...(k.section ? { node: k.section } : {}), ...(k.repo ? { repo: k.repo } : {}), ...(k.source ? { from: k.source } : {}) })),
+        sentry: ops.sentry?.() ?? { connected: false }
+      }
+    }
+    case 'rename_workspace': {
+      const name = str(a.name)
+      if (!name) throw new Error('Give it a name.')
+      const r = ops.saveProject({ ...project, name })
+      if ('error' in r) throw new Error(r.error)
+      return { renamed: name }
+    }
+    case 'set_environment_stack': {
+      const raw = Array.isArray(a.environments) ? (a.environments as Args[]) : []
+      if (!raw.length) throw new Error('Give at least one environment, the top of the stack first.')
+      const had = environmentsOf(project.environments)
+      const taken = new Set<string>()
+      const environments = raw.map((e) => {
+        const name = str(e.name)
+        if (!name) throw new Error('Every environment needs a name.')
+        const want = str(e.id)
+        if (want && !had.some((h) => h.id === want)) throw new Error(`No environment "${want}" to keep. Leave the id out for a new one. Ids now: ${had.map((h) => h.id).join(', ')}.`)
+        const id = want || freeId(slug(name) || 'env', new Set([...had.map((h) => h.id), ...taken]))
+        if (taken.has(id)) throw new Error(`"${id}" is in the list twice.`)
+        taken.add(id)
+        const before = had.find((h) => h.id === id)
+        const sentry = has(e, 'sentry') ? str(e.sentry) || undefined : before?.sentry
+        return { id, name, ...(sentry ? { sentry } : {}) }
+      })
+      const keep = <T extends { notIn?: string[] }>(x: T): T => {
+        const notIn = x.notIn?.filter((n) => taken.has(n))
+        return { ...x, notIn: notIn?.length ? notIn : undefined }
+      }
+      const r = ops.saveProject({ ...project, environments, sections: project.sections.map(keep), edges: project.edges.map(keep) })
+      if ('error' in r) throw new Error(r.error)
+      const dropped = had.filter((h) => !taken.has(h.id)).map((h) => h.name)
+      return { environments, ...(dropped.length ? { dropped } : {}) }
+    }
+    case 'set_extensions': {
+      const on = new Set(list(a.on) ?? [])
+      const off = new Set(list(a.off) ?? [])
+      for (const id of [...on, ...off]) if (!EXTENSIONS.some((e) => e.id === id)) throw new Error(`No extension "${id}". There are: ${EXTENSIONS.map((e) => e.id).join(', ')}.`)
+      const both = [...on].filter((x) => off.has(x))
+      if (both.length) throw new Error(`${both.join(', ')}: both on and off.`)
+      const required = EXTENSIONS.filter((e) => e.required && off.has(e.id)).map((e) => e.name)
+      if (required.length) throw new Error(`${required.join(', ')} can't be turned off: other extensions need it.`)
+      // Adding one adds what it builds on; removing one removes what builds on it.
+      let ext = project.extensions
+      for (const id of on) ext = activate(ext, id as ExtensionId)
+      for (const id of off) ext = deactivate(ext, id as ExtensionId)
+      const r = ops.saveProject({ ...project, extensions: ext })
+      if ('error' in r) throw new Error(r.error)
+      const now = enabledExtensions(r.config.extensions?.off, r.config.extensions?.on)
+      return { on: EXTENSIONS.filter((e) => now.has(e.id)).map((e) => e.id), off: EXTENSIONS.filter((e) => !now.has(e.id)).map((e) => e.id) }
+    }
+    case 'set_test_kind_rule': {
+      const path = str(a.path).replace(/\\/g, '/').replace(/^\.?\/+|\/+$/g, '')
+      const kind = str(a.kind) as Kind
+      if (!path) throw new Error('Give the folder.')
+      if (!KINDS.includes(kind)) throw new Error(`No test kind "${kind}". Kinds: ${KINDS.join(', ')}.`)
+      const repo = str(a.repo) || undefined
+      if (repo && !project.repos.some((x) => x.id === repo)) throw new Error(`No repo "${repo}". Repos: ${project.repos.map((x) => x.id).join(', ')}.`)
+      const node = str(a.node) ? find(str(a.node)).id : undefined
+      const same = (k: KindRule): boolean => k.path === path && (k.repo ?? undefined) === repo
+      const rule: KindRule = { path, kind, ...(node ? { section: node } : {}), ...(repo ? { repo } : {}), source: 'set over MCP' }
+      const r = ops.saveProject({ ...project, kindRules: [...project.kindRules.filter((k) => !same(k)), rule] })
+      if ('error' in r) throw new Error(r.error)
+      return { rule: { path, kind, ...(node ? { node } : {}), ...(repo ? { repo } : {}) }, note: 'Counts change on the next read.' }
+    }
+    case 'remove_test_kind_rule': {
+      const path = str(a.path).replace(/\\/g, '/').replace(/^\.?\/+|\/+$/g, '')
+      const repo = str(a.repo) || undefined
+      const left = project.kindRules.filter((k) => !(k.path === path && (k.repo ?? undefined) === repo))
+      if (left.length === project.kindRules.length) throw new Error(`No rule for "${path}".`)
+      const r = ops.saveProject({ ...project, kindRules: left })
+      if ('error' in r) throw new Error(r.error)
+      return { removed: path }
+    }
+    case 'set_deployment': {
+      const all = project.deployments ?? []
+      const want = str(a.id)
+      const was = want ? all.find((d) => d.id === want) : undefined
+      if (want && !was) throw new Error(`No deployment "${want}". Leave the id out for a new one. Ids now: ${all.map((d) => d.id).join(', ') || 'none'}.`)
+      const name = str(a.name) || was?.name
+      if (!name) throw new Error('A new deployment needs a name.')
+      const envs = environmentsOf(project.environments)
+      const urls: Record<string, string> = { ...(was?.urls ?? {}) }
+      if (a.urls && typeof a.urls === 'object') {
+        for (const [k, v] of Object.entries(a.urls as Args)) {
+          if (!envs.some((e) => e.id === k)) throw new Error(`No environment "${k}". The workspace has: ${envs.map((e) => e.id).join(', ')}.`)
+          const u = str(v)
+          if (u && !/^https?:\/\/[^\s/]+/.test(u)) throw new Error(`Give ${k} a full address, starting with http:// or https://.`)
+          if (u) urls[k] = u.replace(/\/+$/, '')
+          else delete urls[k]
+        }
+      }
+      const host = has(a, 'host') ? str(a.host) || undefined : was?.host
+      const id = was?.id ?? deploymentId(name, all.map((d) => d.id))
+      const d: Deployment = { id, name, ...(host ? { host } : {}), ...(Object.keys(urls).length ? { urls } : {}) }
+      const nodes = list(a.nodes)
+      nodes?.forEach((n) => find(n))
+      const sections = nodes
+        ? project.sections.map((c) => {
+            const mine = deploymentsOf(c).filter((x) => x !== id)
+            const next = nodes.includes(c.id) ? [...mine, id] : mine
+            return next.length === deploymentsOf(c).length && next.every((x, i) => x === deploymentsOf(c)[i]) ? c : { ...c, deployments: next.length ? next : undefined }
+          })
+        : project.sections
+      const r = ops.saveProject({ ...project, deployments: was ? all.map((x) => (x.id === id ? d : x)) : [...all, d], sections })
+      if ('error' in r) throw new Error(r.error)
+      return { deployment: d, nodes: sections.filter((c) => deploymentsOf(c).includes(id)).map((c) => c.id) }
+    }
+    case 'remove_deployment': {
+      const id = str(a.id)
+      if (!(project.deployments ?? []).some((d) => d.id === id)) throw new Error(`No deployment "${id}".`)
+      const r = ops.saveProject({
+        ...project,
+        deployments: (project.deployments ?? []).filter((d) => d.id !== id),
+        sections: project.sections.map((c) => (deploymentsOf(c).includes(id) ? { ...c, deployments: deploymentsOf(c).filter((x) => x !== id).length ? deploymentsOf(c).filter((x) => x !== id) : undefined } : c))
+      })
+      if ('error' in r) throw new Error(r.error)
+      return { removed: id }
+    }
+    case 'set_node_url': {
+      const c = find(str(a.id))
+      if (has(a, 'path') && !has(a, 'url')) {
+        const path = str(a.path).replace(/\/+$/, '')
+        const urlPath = path ? (path.startsWith('/') ? path : `/${path}`) : undefined
+        save(project.sections.map((x) => (x.id === c.id ? { ...x, urlPath } : x)))
+        return { node: c.name, path: urlPath ?? null }
+      }
+      const envs = environmentsOf(project.environments)
+      const envId = str(a.environment) || ops.environment?.() || envs[0].id
+      const e = envs.find((x) => x.id === envId)
+      if (!e) throw new Error(`No environment "${envId}". The workspace has: ${envs.map((x) => x.id).join(', ')}.`)
+      const raw = str(a.url)
+      if (raw && !/^https?:\/\/[^\s/]+/.test(raw)) throw new Error('Give a full address, starting with http:// or https://.')
+      const urls = { ...(c.urls ?? {}) }
+      if (raw) urls[e.id] = raw.replace(/\/+$/, '')
+      else delete urls[e.id]
+      const path = has(a, 'path') ? str(a.path).replace(/\/+$/, '') : undefined
+      save(project.sections.map((x) => (x.id === c.id ? { ...x, urls: Object.keys(urls).length ? urls : undefined, ...(path !== undefined ? { urlPath: path ? (path.startsWith('/') ? path : `/${path}`) : undefined } : {}) } : x)))
+      return { node: c.name, environment: e.name, url: urls[e.id] ?? null }
+    }
+    case 'take_screenshots': {
+      if (!ops.screenshot) throw new Error("Screenshots can't be taken here.")
+      return ops.screenshot(find(str(a.id)).id)
+    }
+    case 'set_environments': {
+      const envs = environmentsOf(project.environments)
+      const want = list(a.in)
+      const bad = (want ?? []).filter((x) => !envs.some((e) => e.id === x))
+      if (bad.length) throw new Error(`No environment ${bad.join(', ')}. The workspace has: ${envs.map((e) => `${e.id} (${e.name})`).join(', ')}.`)
+      if (want && !want.length) throw new Error('It has to be in one environment at least: remove_node takes it off the map.')
+      const notIn = want ? envs.filter((e) => !want.includes(e.id)).map((e) => e.id) : []
+      const where = (ids: string[]): string[] => envs.filter((e) => !ids.includes(e.id)).map((e) => e.name)
+      if (str(a.id)) {
+        const c = find(str(a.id))
+        save(project.sections.map((x) => (x.id === c.id ? { ...x, notIn: notIn.length ? notIn : undefined } : x)))
+        return { node: c.name, in: where(notIn) }
+      }
+      const from = find(str(a.from)), to = find(str(a.to))
+      const drawn = (snap?.edges ?? []).find((e) => e.from === from.id && e.to === to.id)
+      const had = project.edges.find((e) => e.from === from.id && e.to === to.id)
+      if (!had && !drawn) throw new Error(`There's no line from ${from.name} to ${to.name}.`)
+      const edges = had ? project.edges.map((e) => (e === had ? { ...e, notIn: notIn.length ? notIn : undefined } : e)) : [...project.edges, { from: from.id, to: to.id, ...(drawn?.label ? { label: drawn.label } : {}), ...(notIn.length ? { notIn } : {}) }]
+      const r = ops.saveProject({ ...project, edges })
+      if ('error' in r) throw new Error(r.error)
+      return { line: `${from.name} → ${to.name}`, in: where(notIn) }
+    }
+    case 'connect_service': {
+      const e = EXTENSIONS.find((x) => x.id === str(a.plugin))
+      if (!e?.connection) throw new Error(`"${str(a.plugin)}" has nothing to connect. Plugins with a service: ${EXTENSIONS.filter((x) => x.connection).map((x) => x.id).join(', ')}.`)
+      if (ops.connected?.(e.connection.id)) return { plugin: e.id, connected: true }
+      throw new NeedsConnection(e.id, e.connection.id, e.service ?? e.name)
+    }
+    case 'link_node_to_sentry': {
+      const c = find(str(a.id))
+      const slug_ = str(a.project)
+      const others = (c.resources ?? []).filter((r) => r.provider !== 'sentry')
+      const resources = slug_ ? [...others, { provider: 'sentry', kind: 'project', id: slug_, ...(str(a.filter) ? { filter: str(a.filter) } : {}) }] : others
+      save(project.sections.map((x) => (x.id === c.id ? { ...x, resources: resources.length ? resources : undefined } : x)))
+      return slug_
+        ? { linked: c.name, sentry: slug_, ...(str(a.filter) ? { filter: str(a.filter) } : {}), note: "Its errors show once the Sentry plugin is added to the workspace and connected on this device (connect_service)." }
+        : { unlinked: c.name }
     }
     case 'remove_node': {
       const c = find(str(a.id))
@@ -586,14 +964,19 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       }
       const r = ops.saveProject({ ...project, edges: had ? project.edges.map((e) => (e === had ? line : e)) : [...project.edges, line] })
       if ('error' in r) throw new Error(r.error)
+      if (layout.hidden.includes(`${from.id}>${to.id}`)) ops.saveLayout({ ...layout, hidden: layout.hidden.filter((h) => h !== `${from.id}>${to.id}`) })
       return { [had ? 'updated' : 'linked']: { ...linkOut(line), from: from.name, to: to.name } }
     }
     case 'unlink_nodes': {
       const from = str(a.from)
       const to = str(a.to)
       if (!project.edges.some((e) => e.from === from && e.to === to)) {
-        const auto = snap?.edges.some((e) => e.auto && e.from === from && e.to === to)
-        throw new Error(auto ? 'That line was found from tests, not added by hand; hide it on the map instead.' : `No link from "${from}" to "${to}".`)
+        // A line Floodlight drew from the tests: hidden on the map (link_nodes shows it again).
+        if (snap?.edges.some((e) => e.auto && e.from === from && e.to === to)) {
+          ops.saveLayout({ ...layout, hidden: [...new Set([...layout.hidden, `${from}>${to}`])] })
+          return { hidden: { from, to }, note: 'It was found from the tests, so it is hidden rather than removed; link_nodes shows it again.' }
+        }
+        throw new Error(`No link from "${from}" to "${to}".`)
       }
       const r = ops.saveProject({ ...project, edges: project.edges.filter((e) => !(e.from === from && e.to === to)) })
       if ('error' in r) throw new Error(r.error)

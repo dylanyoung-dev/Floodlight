@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { Settings, UpdateState } from '../../../shared/types'
-import { FolderOpen, RefreshCw } from 'lucide-react'
+import type { Settings, Theme, UpdateState } from '../../../shared/types'
+import { FolderOpen, Monitor, Moon, RefreshCw, Sun } from 'lucide-react'
 import ClaudeSettings from './ClaudeSettings'
 import PageHeader from './PageHeader'
 import { PageBody, Row, Rows, Section } from './page'
@@ -30,11 +30,27 @@ export default function SettingsView({ settings, onChange }: Props): JSX.Element
   const setTarget = async (runTarget: Settings['runTarget']): Promise<void> => onChange(await window.floodlight.saveSettings({ runTarget }))
 
   return (
-    <main data-tw className="flex min-h-0 min-w-0 flex-col">
+    <main className="flex min-h-0 min-w-0 flex-col">
       <PageHeader title="Settings">
         <span className="text-[13px] text-muted-foreground">This device, for every workspace</span>
       </PageHeader>
       <PageBody>
+        <Section title="Appearance" description="This device's look. Match system follows Windows' light or dark setting.">
+          <ToggleGroup type="single" value={settings?.theme ?? 'dark'} onValueChange={(v) => v && void window.floodlight.saveSettings({ theme: v as Theme }).then(onChange)}>
+            <ToggleGroupItem value="dark">
+              <Moon />
+              Dark
+            </ToggleGroupItem>
+            <ToggleGroupItem value="light">
+              <Sun />
+              Light
+            </ToggleGroupItem>
+            <ToggleGroupItem value="system">
+              <Monitor />
+              Match system
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </Section>
         <DeviceSettings settings={settings} onChange={onChange} />
         <Section title="Run specs on">
           <ToggleGroup type="single" value={settings?.runTarget ?? 'local'} onValueChange={(v) => v && void setTarget(v as Settings['runTarget'])}>

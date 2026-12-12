@@ -110,9 +110,9 @@ export default function PipelinePanel({ pipeline: p, repo, names, onPick }: Prop
 
       {p.paths.length > 0 && (
         <PaneBlock title="Watches">
-          <ul className="overflow-hidden rounded-lg border bg-[#0c0c0c] font-mono text-xs">
+          <ul className="overflow-hidden rounded-lg border bg-[var(--c-0c0c0c)] font-mono text-xs">
             {p.paths.map((x) => (
-              <li key={x} className={cn('border-b border-[#1c1c1c] px-3 py-1.5 [overflow-wrap:anywhere] last:border-b-0', x.startsWith('!') && 'text-muted-foreground')}>
+              <li key={x} className={cn('border-b border-[var(--c-1c1c1c)] px-3 py-1.5 [overflow-wrap:anywhere] last:border-b-0', x.startsWith('!') && 'text-muted-foreground')}>
                 {x}
               </li>
             ))}

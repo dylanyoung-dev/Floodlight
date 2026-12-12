@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 // centres, a little wider, on wide ones (the scrollbar stays at the window's edge either way).
 export function PageBody({ width = 'narrow', className, children }: { width?: 'narrow' | 'wide'; className?: string; children: ReactNode }): JSX.Element {
   return (
-    <div data-tw className="min-h-0 flex-1 overflow-auto">
+    <div className="min-h-0 flex-1 overflow-auto">
       <div
         className={cn(
           'flex w-full flex-col gap-9 px-6 pt-7 pb-16',

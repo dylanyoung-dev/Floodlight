@@ -1,20 +1,26 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { applyNodeChanges, Background, BackgroundVariant, ConnectionMode, Panel, ReactFlow, ReactFlowProvider, useReactFlow, type Node, type NodeChange } from '@xyflow/react'
-import '@xyflow/react/dist/style.css'
-import type { Drift, Kind, MapLayout, MapView, Pipeline, ProjectConfig, SectionConfig, Snapshot } from '../../../shared/types'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { applyNodeChanges, Background, BackgroundVariant, ConnectionMode, ReactFlow, ReactFlowProvider, useReactFlow, type Node, type NodeChange } from '@xyflow/react'
+import type { Drift, MapLayout, MapView, Pipeline, ProjectConfig, SectionConfig, Snapshot } from '../../../shared/types'
 import { emptyLayout } from '../../../shared/types'
 import { CARD_H, CARD_W, arrange, layoutInside, minSize, place, targetOf, visibleEdges, zoneHeight, zoneWidth, type GroupBy, type LineStyle, type Placed } from './layout'
 import { route } from './route'
 import ArchView from './ArchView'
 import { bundleEnds, bundles, linkedTo, litNodes, type LineShow } from './focus'
 import GroupPanel from '../components/GroupPanel'
-import { ArrowDefs, KindRing, SECTION_DRAG, edgeTypes, nodeTypes, type Ctx, type FlowEdgeT, type LineActions } from './nodes'
+import { ArrowLeft, ChevronRight, Maximize, Plus, RotateCcw } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { BarLink, BarSep, KeyLine, LensPick, MapBar, MapControls, MapTool, toolClass } from './chrome'
+import type { MapLens } from '../extensions/types'
+import { ArrowDefs, SECTION_DRAG, edgeTypes, nodeTypes, type Ctx, type FlowEdgeT, type LineActions } from './nodes'
 
 interface Props {
   snapshot: Snapshot
   project: ProjectConfig
   drift: Drift | null
-  kind: Kind | 'all'
+  lens: MapLens // what colours the cards
+  lenses: MapLens[] // the ones to pick from
+  onLens: (id: string) => void
+  envPick?: ReactNode // the environment stack, first in the bar
   selected: string | null
   onSelect: (id: string | null) => void
   focus: string | null // a section whose own map is open
@@ -54,7 +60,7 @@ export default function FlowMap(props: Props): JSX.Element {
   )
 }
 
-function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onFocus, onConfig, onAdded, pipelines, groupBy, pickedLinks, onPickLinks, schemaNodes }: Props): JSX.Element {
+function Canvas({ snapshot, project, drift, lens, lenses, onLens, selected, onSelect, focus, onFocus, onConfig, onAdded, pipelines, groupBy, pickedLinks, onPickLinks, schemaNodes, envPick }: Props): JSX.Element {
   // How lines are drawn, chosen in Settings (Layer maps).
   const [lines] = useState<LineStyle>(() => lineStyle())
   const [show] = useState<LineShow>(() => lineShow())
@@ -118,7 +124,7 @@ function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onF
 
   const ctx: Ctx = useMemo(
     () => ({
-      kind,
+      lens,
       selected,
       onSelect: (id) => (setLine(null), setGroupSel(null), onSelect(id)),
       onOpen: onFocus,
@@ -129,7 +135,7 @@ function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onF
       onGroupSelect: setGroupSel,
       onResized: resized
     }),
-    [kind, selected, onSelect, onFocus, focus, snapshot, drift, editable, groupSel, resized]
+    [lens, selected, onSelect, onFocus, focus, snapshot, drift, editable, groupSel, resized]
   )
 
   const base: Node[] = useMemo(() => {
@@ -273,8 +279,8 @@ function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onF
     const sel = (ids: Iterable<string>): string => [...ids].map((id) => `[data-id="${CSS.escape(id)}"]`).join(',') || '[data-id=""]'
     // Focused, a card's stubs (its line inside its group) show only for the lines drawn now.
     return [
-      `.flow.lit .react-flow__node-section .card { opacity: 0.32; }`,
-      `.flow.lit .react-flow__node-section:is(${sel(bright)}) .card { opacity: 1; }`,
+      `.flow.lit .react-flow__node-section .section-card { opacity: 0.32; }`,
+      `.flow.lit .react-flow__node-section:is(${sel(bright)}) .section-card { opacity: 1; }`,
       `.flow.group-links .react-flow__node-section:is(${sel(drawn.map((e) => e.from))}) .stub.out { display: block; }`,
       `.flow.group-links .react-flow__node-section:is(${sel(drawn.map((e) => e.to))}) .stub.in { display: block; }`,
       // Focused: the stubs of the lit lines take their colour back.
@@ -282,7 +288,7 @@ function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onF
         const ids = sel(drawn.filter((e) => active.has(lineId(e))).map((e) => (dir === 'out' ? e.from : e.to)))
         const at = `.flow.focus-links .react-flow__node-section:is(${ids}) .stub.${dir}`
         const dot = `.flow.focus-links .react-flow__node-section:is(${ids}) .react-flow__handle.dot.${dir === 'out' ? 'source' : 'target'}`
-        return `${at}.real line { stroke: var(--lime); stroke-width: 2; } ${at}.real path { fill: var(--lime); } ${at}.mocked line { stroke: #8ab4ff; stroke-width: 2; stroke-dasharray: 5 4; } ${at}.mocked path { fill: #8ab4ff; } ${dot}.real { border-color: var(--lime); } ${dot}.mocked { border-color: var(--mocked); }`
+        return `${at}.real line { stroke: var(--color-lime); stroke-width: 2; } ${at}.real path { fill: var(--color-lime); } ${at}.mocked line { stroke: var(--c-8ab4ff); stroke-width: 2; stroke-dasharray: 5 4; } ${at}.mocked path { fill: var(--c-8ab4ff); } ${dot}.real { border-color: var(--color-lime); } ${dot}.mocked { border-color: var(--color-mocked); }`
       })
     ].join(' ')
   }, [bright, drawn, active])
@@ -475,6 +481,7 @@ function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onF
   if ((groupBy === 'flow' || groupBy === 'cicd') && !focus)
     return (
       <ArchView
+        envPick={envPick}
         snapshot={snapshot}
         project={project}
         links={snapshot.edges.filter((e) => !(e.auto && hidden.has(lineId(e))))}
@@ -485,13 +492,16 @@ function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onF
         pickedLinks={pickedLinks}
         onPickLinks={onPickLinks}
         schemaNodes={schemaNodes}
+        lens={lens}
+        lenses={lenses}
+        onLens={onLens}
       />
     )
 
   return (
     <>
     <div
-      className={`flow${editable ? ' editable' : ''}${adding ? ' adding' : ''}${bright ? ' lit' : ''}${show === 'focus' && !parent ? ' focus-links' : ''}${show === 'groups' && !parent ? ' group-links' : ''}`}
+      className={cn('flow relative min-h-0 min-w-0 bg-background', editable && 'editable', adding && 'adding', bright && 'lit', show === 'focus' && !parent && 'focus-links', show === 'groups' && !parent && 'group-links')}
       ref={box}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes(DRAG_TYPE) || e.dataTransfer.types.includes(SECTION_DRAG)) e.preventDefault()
@@ -541,7 +551,7 @@ function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onF
         nodesDraggable
         nodesConnectable={editable}
         connectionMode={ConnectionMode.Loose}
-        connectionLineStyle={{ stroke: '#C8F250', strokeWidth: 2, strokeDasharray: '4 4' }}
+        connectionLineStyle={{ stroke: 'var(--c-c8f250)', strokeWidth: 2, strokeDasharray: '4 4' }}
         onConnect={({ source, target }) => {
           if (!source || !target || source === target) return
           const id = `${source}>${target}`
@@ -586,117 +596,118 @@ function Canvas({ snapshot, project, drift, kind, selected, onSelect, focus, onF
         proOptions={{ hideAttribution: true }}
         colorMode="dark"
       >
-        <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#242424" bgColor="#0A0A0A" />
+        <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="var(--c-242424)" bgColor="var(--c-0a0a0a)" />
 
-        <Panel position="top-left" className="flow-bar">
+        <MapBar>
+          {envPick && (
+            <>
+              {envPick}
+              <BarSep />
+            </>
+          )}
           {parent ? (
             <>
-              <button type="button" className="crumb" onClick={() => onFocus(null)}>
-                Whole platform
-              </button>
-              <span aria-hidden="true">›</span>
+              <BarLink onClick={() => onFocus(null)}>Whole platform</BarLink>
+              <ChevronRight className="size-3 text-[var(--c-555555)]" aria-hidden="true" />
               <b>{parent.name}</b>
-              <span aria-hidden="true">·</span>
+              <BarSep />
               <span>{kids.length} inside</span>
             </>
           ) : (
             <>
-              <span className="bar-key">
-                <i className="key-line real" />
-                real
-              </span>
-              <span className="bar-key">
-                <i className="key-line mocked" />
-                mocked
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="bar-key" title="Outer ring: the share of a section's source files that a test imports or is named after. Inner ring: a quarter each for unit, smoke, regression and e2e.">
-                <KindRing counts={{ unit: 1, regression: 1 }} coverage={{ files: 3, tested: 2 }} size={16} />
-                files tested · kinds
-              </span>
+              <LensPick lens={lens} lenses={lenses} onLens={onLens} />
+              <BarSep />
+              {lens.legend ?? (
+                <>
+                  <KeyLine tone="real">real</KeyLine>
+                  <KeyLine tone="mocked">mocked</KeyLine>
+                </>
+              )}
               {hiddenCount > 0 && (
                 <>
-                  <span aria-hidden="true">·</span>
-                  <button type="button" className="crumb" onClick={() => keep((l) => ({ ...l, hidden: [] }))}>
+                  <BarSep />
+                  <BarLink onClick={() => keep((l) => ({ ...l, hidden: [] }))}>
                     Show {hiddenCount} hidden {hiddenCount === 1 ? 'line' : 'lines'}
-                  </button>
+                  </BarLink>
                 </>
               )}
             </>
           )}
-        </Panel>
+        </MapBar>
 
-        <Panel position="bottom-left" className="flow-controls">
-          <div className="map-tools">
-            {editable && (
-              <div className="add-wrap">
-                <button
-                  type="button"
-                  className={`add-btn${menu || adding ? ' on' : ''}`}
-                  onClick={() => {
-                    setMenu((m) => !m)
-                    setAdding(null)
-                  }}
-                  aria-label="Add a group or section"
-                  aria-expanded={menu}
-                  title="Add a group or section"
-                >
-                  +
-                </button>
-                {menu && (
-                  <div className="add-menu" role="menu">
-                    {(
-                      [
-                        ['group', 'Group', 'A box to gather sections in'],
-                        ['section', 'Section', 'A node; give it folders in Project configuration']
-                      ] as [Adding, string, string][]
-                    ).map(([what, label, hint]) => (
-                      <button
-                        key={what}
-                        type="button"
-                        role="menuitem"
-                        draggable
-                        title="Click, then click on the map, or drag it onto the map"
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData(DRAG_TYPE, what)
-                          e.dataTransfer.effectAllowed = 'copy'
-                        }}
-                        onClick={() => {
-                          setAdding(what)
-                          setMenu(false)
-                        }}
-                      >
-                        <i className={`add-icon ${what}`} aria-hidden="true" />
-                        <span>
-                          <b>{label}</b>
-                          <small>{hint}</small>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            <button type="button" onClick={() => flow.fitView({ ...FIT, duration: 300 })} aria-label="Fit to screen" title="Fit to screen">
-              ⤢
-            </button>
-            <button
-              type="button"
-              onClick={() => (focus ? onFocus(null) : keep((l) => ({ ...l, views: { ...l.views, [viewKey]: { groups: {}, cards: {} } } })))}
-              aria-label={focus ? 'Back to the whole platform' : 'Back to the automatic layout'}
-              title={focus ? 'Back to the whole platform' : 'Back to the automatic layout (keeps your groups and lines)'}
-            >
-              ↻
-            </button>
-          </div>
-          <span className="flow-hint">
-            {adding
-              ? `Click where the ${adding} goes · Esc to cancel`
-              : editable
-                ? `${show !== 'all' ? 'Hover or select a node to light up its links · ' : ''}Drag to move · drop a card in a group to move it there · drag from a card’s dot to draw a line · scroll to zoom`
-                : 'Drag to move · scroll to zoom'}
-          </span>
-        </Panel>
+        <MapControls
+          tools={
+            <>
+              {editable && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    className={cn(toolClass, 'w-full text-lime last:rounded-b-none', (menu || adding) && 'bg-[var(--c-1d2410)]')}
+                    onClick={() => {
+                      setMenu((m) => !m)
+                      setAdding(null)
+                    }}
+                    aria-label="Add a group or section"
+                    aria-expanded={menu}
+                    title="Add a group or section"
+                  >
+                    <Plus className="size-5!" />
+                  </button>
+                  {menu && (
+                    <div className="absolute bottom-0 left-11 z-10 flex w-[248px] flex-col gap-0.5 rounded-lg border border-[var(--c-2c2c2c)] bg-popover p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)] animate-in fade-in slide-in-from-left-1" role="menu">
+                      {(
+                        [
+                          ['group', 'Group', 'A box to gather sections in'],
+                          ['section', 'Section', 'A node; give it folders in Project configuration']
+                        ] as [Adding, string, string][]
+                      ).map(([what, label, hint]) => (
+                        <button
+                          key={what}
+                          type="button"
+                          role="menuitem"
+                          draggable
+                          className="flex cursor-grab items-center gap-2.5 rounded-md p-2 text-left outline-none hover:bg-[var(--c-1f1f1f)] focus-visible:bg-[var(--c-1f1f1f)]"
+                          title="Click, then click on the map, or drag it onto the map"
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData(DRAG_TYPE, what)
+                            e.dataTransfer.effectAllowed = 'copy'
+                          }}
+                          onClick={() => {
+                            setAdding(what)
+                            setMenu(false)
+                          }}
+                        >
+                          <i className={cn('box-border h-[22px] w-7 flex-none rounded', what === 'group' ? 'border-[1.5px] border-dashed border-[var(--c-5a5a5a)]' : 'border-2 border-lime-dim bg-[var(--c-10130a)]')} aria-hidden="true" />
+                          <span className="flex flex-col">
+                            <b className="text-[13px] font-semibold">{label}</b>
+                            <small className="text-[11px] leading-[15px] text-muted-foreground">{hint}</small>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+              <MapTool onClick={() => flow.fitView({ ...FIT, duration: 300 })} aria-label="Fit to screen" title="Fit to screen">
+                <Maximize />
+              </MapTool>
+              <MapTool
+                onClick={() => (focus ? onFocus(null) : keep((l) => ({ ...l, views: { ...l.views, [viewKey]: { groups: {}, cards: {} } } })))}
+                aria-label={focus ? 'Back to the whole platform' : 'Back to the automatic layout'}
+                title={focus ? 'Back to the whole platform' : 'Back to the automatic layout (keeps your groups and lines)'}
+              >
+                {focus ? <ArrowLeft /> : <RotateCcw />}
+              </MapTool>
+            </>
+          }
+          help={{
+            title: 'The layers map',
+            items: editable
+              ? [...(show !== 'all' ? ['Hover or select a node to light up its links.'] : []), 'Drag a card to move it; drop it in a group to move it there.', "Drag from a card's dot to another card to draw a line.", 'Scroll to zoom; drag the background to move around.']
+              : ['Drag to move around; scroll to zoom.']
+          }}
+          hint={adding ? `Click where the ${adding} goes · Esc to cancel` : undefined}
+        />
 
       </ReactFlow>
     </div>

@@ -1,0 +1,57 @@
+/* The map canvases: only what Tailwind can't reach, React Flow's own elements (node wrappers, handles,
+   line paths, the resizer) and the states the canvas sets on its box (editable, adding, lit, focus-links,
+   group-links). Everything Floodlight draws inside a node is styled with Tailwind in its component. */
+
+.flow .react-flow {
+  --xy-background-color: var(--c-0a0a0a);
+  --xy-node-background-color: transparent;
+  --xy-node-border: none;
+  --xy-node-boxshadow-hover: none;
+  --xy-node-boxshadow-selected: none;
+  --xy-edge-label-background-color: transparent;
+  font-family: inherit;
+}
+.flow .react-flow__node { padding: 0; border: 0; border-radius: 0; background: transparent; width: auto; color: var(--color-foreground); font-size: 13px; text-align: left; }
+.flow .react-flow__node-section { cursor: pointer; }
+.flow .react-flow__node-zone, .flow .react-flow__node-cluster { cursor: grab; }
+.flow .react-flow__node-section.dragging .section-card, .flow .react-flow__node-zone.dragging .zone { cursor: grabbing; }
+.flow .react-flow__node-section.dragging { opacity: 0.9; }
+.flow.adding .react-flow__pane, .flow.adding .react-flow__node { cursor: crosshair !important; }
+.flow .react-flow__edge { cursor: pointer; }
+/* Line labels sit over the lines (a lit line is raised above the rest), never under them. */
+.flow .react-flow__edgelabel-renderer { z-index: 1000; }
+
+/* Line ends: 10px rings on the card edge, only where a line joins. */
+.flow .react-flow__handle.dot { width: 10px; height: 10px; min-width: 0; min-height: 0; box-sizing: border-box; border-radius: 50%; background: var(--c-0a0a0a); border: 2px solid var(--color-lime); pointer-events: none; }
+.flow .react-flow__handle.dot.mocked { border-color: var(--color-mocked); }
+.flow .react-flow__handle.dot.none { opacity: 0; }
+.flow.editable .react-flow__node-section:hover .react-flow__handle.dot { opacity: 1; pointer-events: auto; cursor: crosshair; }
+.flow.editable .react-flow__handle.dot.connectingfrom, .flow.editable .react-flow__handle.dot.valid { opacity: 1; background: var(--color-lime); }
+.flow.editable .react-flow__node-section .react-flow__handle.dot.none { border-color: var(--c-6f8530); }
+/* The flow view's ends: invisible, ELK routes the lines. */
+.react-flow__handle.arch-end { opacity: 0; width: 1px; height: 1px; min-width: 0; min-height: 0; border: 0; pointer-events: none; }
+
+/* Lines */
+.flow .flow-line { stroke-width: 2; stroke-linecap: round; fill: none; }
+.flow .flow-line.real { stroke: var(--color-lime); }
+.flow .flow-line.mocked { stroke: var(--color-mocked); stroke-dasharray: 6 6; }
+.flow .flow-line.picked { stroke-width: 3; filter: drop-shadow(0 0 6px rgba(200, 242, 80, 0.5)); }
+.flow .flow-line.mocked.picked { filter: drop-shadow(0 0 6px rgba(138, 180, 255, 0.5)); }
+.flow .flow-line.faded { opacity: 0.12; }
+.flow .flow-line.bundle { stroke-width: 2.5; opacity: 0.75; }
+.flow .flow-line.bundle:hover { opacity: 1; }
+/* Links on hover: lines away from what's picked are thin and grey, stubs too, until lit. */
+.flow .flow-line.quiet { stroke: var(--c-4a4a4a); stroke-width: 1.25; stroke-dasharray: 4 5; }
+.flow.focus-links .stub line { stroke: var(--c-4a4a4a); stroke-width: 1.25; stroke-dasharray: 4 5; }
+.flow.focus-links .stub path { fill: var(--c-4a4a4a); }
+.flow.focus-links .react-flow__handle.dot.real, .flow.focus-links .react-flow__handle.dot.mocked { border-color: var(--c-4a4a4a); }
+.flow.group-links .stub { display: none; }
+.flow .react-flow__node-section .section-card { transition: opacity 0.12s; }
+
+/* Resize a group by its edges and corners: no handles drawn, the pointer changes over them. */
+.flow .resize-handle { width: 14px !important; height: 14px !important; background: transparent !important; border: 0 !important; opacity: 0; }
+.flow .resize-line { border-color: transparent !important; }
+
+@media (max-height: 820px) {
+  .flow .react-flow__minimap { display: none; }
+}

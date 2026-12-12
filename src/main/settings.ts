@@ -29,7 +29,8 @@ export function getSettings(): Settings {
     clones: (raw.clones as Record<string, string>) ?? {},
     environment: typeof raw.environment === 'string' ? raw.environment : 'default',
     device: typeof raw.device === 'string' && raw.device ? raw.device : hostname(),
-    apiKey: existsSync(keyFile())
+    apiKey: existsSync(keyFile()),
+    theme: raw.theme === 'light' || raw.theme === 'system' ? raw.theme : 'dark'
   }
 }
 

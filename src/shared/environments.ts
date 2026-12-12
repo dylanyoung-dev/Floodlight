@@ -1,0 +1,47 @@
+import type { Edge, ProjectConfig, Snapshot } from './types'
+
+// Environments: where the product runs, in order from the top of the stack (Production) down (Dev). The
+// map is one map, and each environment is that map less what isn't deployed there: a node or a line
+// left out of Dev is gone from Dev's flow, and its numbers (errors, cost) are that environment's.
+
+export interface Environment {
+  id: string
+  name: string
+  sentry?: string // its name in Sentry ("production"); its errors are read for that environment only
+}
+
+// A workspace's environments when it hasn't set any: Production on top, Dev at the bottom. The first keeps
+// the id 'default' that older workspaces' data is filed under.
+export const DEFAULT_ENVIRONMENTS: Environment[] = [
+  { id: 'default', name: 'Production', sentry: 'production' },
+  { id: 'uat', name: 'UAT', sentry: 'uat' },
+  { id: 'dev', name: 'Dev', sentry: 'development' }
+]
+
+// What older workspaces have: one "Default". It reads as the full stack, Default as Production.
+export function environmentsOf(list: Environment[] | undefined): Environment[] {
+  if (!list?.length || (list.length === 1 && list[0].id === 'default' && list[0].name === 'Default')) return DEFAULT_ENVIRONMENTS.map((e) => ({ ...e }))
+  return list
+}
+
+// The one picked, or the top one when the pick isn't in the list (removed, or another workspace's).
+export const pickEnvironment = (list: Environment[], id: string | undefined): Environment => list.find((e) => e.id === id) ?? list[0]
+
+export const inEnvironment = (x: { notIn?: string[] }, env: string): boolean => !x.notIn?.includes(env)
+const lineKey = (e: Pick<Edge, 'from' | 'to'>): string => `${e.from}>${e.to}`
+
+// The read as one environment has it: the nodes and lines left out of it gone, with whatever sits inside
+// a gone node, and the findings about them.
+export function forEnvironment(snap: Snapshot, config: ProjectConfig | null, env: string): Snapshot {
+  if (!config) return snap
+  const out = new Set(config.sections.filter((c) => !inEnvironment(c, env)).map((c) => c.id))
+  const lines = new Set(config.edges.filter((e) => !inEnvironment(e, env)).map(lineKey))
+  if (!out.size && !lines.size) return snap
+  return {
+    ...snap,
+    surfaces: snap.surfaces.filter((s) => !out.has(s.id)),
+    edges: snap.edges.filter((e) => !out.has(e.from) && !out.has(e.to) && !lines.has(lineKey(e))),
+    ...(snap.children ? { children: Object.fromEntries(Object.entries(snap.children).filter(([k]) => !out.has(k))) } : {}),
+    findings: snap.findings.filter((f) => !f.node || !out.has(f.node))
+  }
+}

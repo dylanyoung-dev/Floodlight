@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 
-const pre = 'w-full overflow-x-auto rounded-md border bg-[#0c0c0c] p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all text-text-2'
+const pre = 'w-full overflow-x-auto rounded-md border bg-[var(--c-0c0c0c)] p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all text-text-2'
 
 const TOOLS: [string, string][] = [
   ['Read the map', 'groups, nodes, their types and stacks, tests and coverage'],

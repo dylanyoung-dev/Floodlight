@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
 
 export function Pane({ className, children }: { className?: string; children: ReactNode }): JSX.Element {
   return (
-    <aside data-tw className={cn('flex min-h-0 flex-col gap-5 overflow-auto border-l bg-[#101010] px-5 pt-4 pb-8 max-wide:px-4', className)}>
+    <aside className={cn('flex min-h-0 flex-col gap-5 overflow-auto border-l bg-[var(--c-101010)] px-5 pt-4 pb-8 max-wide:px-4', className)}>
       {children}
     </aside>
   )
@@ -47,7 +47,7 @@ export function PaneBlock({ title, meta, className, children }: { title: ReactNo
 }
 
 export function PaneNote({ className, ...p }: ComponentProps<'div'>): JSX.Element {
-  return <div className={cn('rounded-lg border bg-[#070707] px-3.5 py-3 text-xs leading-relaxed text-muted-foreground', className)} {...p} />
+  return <div className={cn('rounded-lg border bg-[var(--c-070707)] px-3.5 py-3 text-xs leading-relaxed text-muted-foreground', className)} {...p} />
 }
 
 // Counts by kind of test, as tiles.
@@ -67,8 +67,8 @@ export function Tiles({ tiles }: { tiles: { label: string; value: ReactNode; sub
 
 // A bar of segments in proportion: lime, dim lime, grey, dark.
 export type Tier = 'regression' | 'smoke' | 'unit' | 'none'
-const SEG: Record<Tier, string> = { regression: 'bg-lime', smoke: 'bg-[#6f8530]', unit: 'bg-[#444]', none: 'bg-[#2c2c2c]' }
-export const LEGEND: Record<Tier, string> = { regression: 'text-lime', smoke: 'text-[#a9c65a]', unit: 'text-[#9a9a95]', none: 'text-foreground' }
+const SEG: Record<Tier, string> = { regression: 'bg-lime', smoke: 'bg-[var(--c-6f8530)]', unit: 'bg-[var(--c-444444)]', none: 'bg-[var(--c-2c2c2c)]' }
+export const LEGEND: Record<Tier, string> = { regression: 'text-lime', smoke: 'text-[var(--c-a9c65a)]', unit: 'text-[var(--c-9a9a95)]', none: 'text-foreground' }
 export function Segments({ parts, height, label }: { parts: [Tier, number][]; height: number; label: string }): JSX.Element {
   return (
     <span role="img" aria-label={label} className="flex gap-0.5 overflow-hidden rounded-[3px]" style={{ height }}>
@@ -83,7 +83,7 @@ export function Segments({ parts, height, label }: { parts: [Tier, number][]; he
 
 // A row in a list: a name and a count, optionally something under it. Buttons when it opens something.
 export function ListRow({ onClick, title, children, className }: { onClick?: () => void; title?: string; children: ReactNode; className?: string }): JSX.Element {
-  const cls = cn('flex w-full flex-col gap-1.5 border-b border-[#1e1e1e] py-2 text-left last:border-b-0', onClick && 'group cursor-pointer outline-none focus-visible:bg-accent', className)
+  const cls = cn('flex w-full flex-col gap-1.5 border-b border-[var(--c-1e1e1e)] py-2 text-left last:border-b-0', onClick && 'group cursor-pointer outline-none focus-visible:bg-accent', className)
   return onClick ? (
     <button type="button" className={cls} onClick={onClick} title={title}>
       {children}
@@ -134,7 +134,7 @@ export function Pills<T extends string>({ options, value, implied, onPick, label
             title={o.hint}
             onClick={() => onPick(o.id)}
             className={cn(
-              'h-6 cursor-pointer rounded-full border border-[#333] px-2.5 text-xs text-muted-foreground transition-colors outline-none hover:border-[#4a4a4a] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50',
+              'h-6 cursor-pointer rounded-full border border-[var(--c-333333)] px-2.5 text-xs text-muted-foreground transition-colors outline-none hover:border-[var(--c-4a4a4a)] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50',
               on && 'border-lime bg-lime font-medium text-primary-foreground hover:border-lime hover:text-primary-foreground',
               !on && implied === o.id && 'border-dashed border-lime-dim text-lime'
             )}
@@ -152,9 +152,9 @@ export function Chip({ tone, className, ...p }: ComponentProps<'span'> & { tone?
   return (
     <span
       className={cn(
-        'inline-flex h-5 items-center rounded-full border border-[#333] px-2 text-[11px] whitespace-nowrap text-muted-foreground',
+        'inline-flex h-5 items-center rounded-full border border-[var(--c-333333)] px-2 text-[11px] whitespace-nowrap text-muted-foreground',
         tone === 'lime' && 'border-lime-dim/70 text-lime',
-        tone === 'mocked' && 'border-[#23314a] text-mocked',
+        tone === 'mocked' && 'border-[var(--c-23314a)] text-mocked',
         className
       )}
       {...p}

@@ -198,6 +198,15 @@ function RepoCard({ repo: r, onChanged, onError, onRefresh }: { repo: RepoInfoVi
     const f = await window.floodlight.pickFolder()
     if (f) await update({ clonePath: f.path })
   }
+  // Read from its URL alone: Floodlight fetches the branch's latest commit and reads the repo at it.
+  const [fetching, setFetching] = useState(false)
+  const pinLatest = async (): Promise<void> => {
+    setFetching(true)
+    const res = await window.floodlight.pinLatest(r.id)
+    setFetching(false)
+    if ('error' in res) onError(res.error)
+    onChanged()
+  }
   const showHistory = async (): Promise<void> => {
     if (history) return setHistory(null)
     const h = await window.floodlight.structureHistory(r.id)
@@ -237,22 +246,43 @@ function RepoCard({ repo: r, onChanged, onError, onRefresh }: { repo: RepoInfoVi
         <Field label="Branch">
           <Input className="font-mono text-xs" value={branch} placeholder="default branch" onChange={(e) => setBranch(e.target.value)} onBlur={() => branch !== (r.branch ?? '') && void update({ branch: branch.trim() || null })} />
         </Field>
-        <Field label="Cloned on this device">
-          <div className="flex gap-2">
-            <Input className="font-mono text-xs" value={r.clonedHere ?? ''} readOnly placeholder="Not cloned here: the map shows it, without test counts" />
-            <Button variant="outline" onClick={pick}>
-              Browse…
-            </Button>
-            {r.clonedHere && (
-              <Button variant="ghost" onClick={() => update({ clonePath: null })}>
-                Clear
+        {r.pin ? (
+          <Field label="Read from its URL">
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={r.clonedHere ?? undefined}>
+                at {short(r.pin)} · {r.copy ? "Floodlight's copy is on this device" : "fetched when this device's git can reach it"}
+              </span>
+              <Button variant="outline" onClick={() => void pinLatest()} disabled={fetching} title="Fetch the branch's latest commit and read the repo at it">
+                {fetching ? 'Fetching…' : 'Read the latest'}
               </Button>
-            )}
-          </div>
-        </Field>
+              <Button variant="ghost" onClick={() => update({ pin: null })} title="Stop reading it from its URL, and delete Floodlight's copy. The map stays, without what needs the code (test counts, pages).">
+                Unpin
+              </Button>
+            </div>
+          </Field>
+        ) : (
+          <Field label="Cloned on this device">
+            <div className="flex gap-2">
+              <Input className="font-mono text-xs" value={r.clonedHere ?? ''} readOnly placeholder="Not cloned here: the map shows it, without test counts" />
+              {!r.clonedHere && r.url && r.mode === 'readonly' && (
+                <Button variant="outline" onClick={() => void pinLatest()} disabled={fetching} title="Floodlight fetches the branch's latest commit into its own folder and reads it there: no clone needed">
+                  {fetching ? 'Fetching…' : 'Read from its URL'}
+                </Button>
+              )}
+              <Button variant="outline" onClick={pick} disabled={fetching}>
+                Browse…
+              </Button>
+              {r.clonedHere && (
+                <Button variant="ghost" onClick={() => update({ clonePath: null })} title="Forgets where it is; the folder stays">
+                  Clear
+                </Button>
+              )}
+            </div>
+          </Field>
+        )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-[#0f0f0f] px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-[var(--c-0f0f0f)] px-4 py-2.5">
         <Button
           variant="ghost"
           size="sm"
@@ -322,7 +352,8 @@ function ConnectRepo({ open, onDone }: { open: boolean; onDone: (r: (Handoff & {
   const [name, setName] = useState('')
   const [branch, setBranch] = useState('')
   const [mode, setMode] = useState<'readonly' | 'watched'>('readonly')
-  const [clone, setClone] = useState('')
+  const [clone, setClone] = useState('') // a clone they already have
+  const [where, setWhere] = useState<'clone' | 'have' | 'none'>('clone')
   const [launch, setLaunch] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -333,19 +364,23 @@ function ConnectRepo({ open, onDone }: { open: boolean; onDone: (r: (Handoff & {
     setBranch('')
     setMode('readonly')
     setClone('')
+    setWhere('clone')
     setError(null)
   }, [open])
   const pick = async (): Promise<void> => {
     const f = await window.floodlight.pickFolder()
     if (!f) return
     setClone(f.path)
+    setWhere('have')
     if (!url && f.git.remote) setUrl(f.git.remote)
     if (!branch && f.git.branch) setBranch(f.git.branch)
     if (!name) setName(f.name)
   }
   const connect = async (): Promise<void> => {
     setBusy(true)
-    const r = await window.floodlight.connectRepo({ url: url.trim(), name: name.trim() || undefined, branch: branch.trim() || undefined, mode, clonePath: clone || undefined }, launch)
+    setError(null)
+    const clonePath = where === 'have' ? clone || undefined : undefined
+    const r = await window.floodlight.connectRepo({ url: url.trim(), name: name.trim() || undefined, branch: branch.trim() || undefined, mode, clonePath, fromUrl: where === 'clone' }, launch)
     setBusy(false)
     if ('repo' in r) onDone(r)
     else setError(r.error ?? 'Not connected.')
@@ -375,12 +410,43 @@ function ConnectRepo({ open, onDone }: { open: boolean; onDone: (r: (Handoff & {
               <Input className="font-mono text-xs" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="default branch" />
             </Field>
           </div>
-          <Field label="Cloned on this device (optional)">
-            <div className="flex gap-2">
-              <Input className="font-mono text-xs" value={clone} readOnly placeholder="Claude can clone it if it isn't" />
-              <Button variant="outline" onClick={pick}>
-                Browse…
-              </Button>
+          <Field label="On this device">
+            <div className="flex flex-col gap-2">
+              <div className="flex w-fit rounded-md border p-0.5" role="radiogroup" aria-label="On this device">
+                {(
+                  [
+                    ['clone', 'Read from its URL'],
+                    ['have', 'My clone'],
+                    ['none', 'No code']
+                  ] as const
+                ).map(([v, l]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    role="radio"
+                    aria-checked={where === v}
+                    onClick={() => (setWhere(v), v === 'clone' && setMode('readonly'))}
+                    className={cn('h-6 cursor-pointer rounded-[5px] px-2.5 text-xs', where === v ? 'bg-accent font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground')}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+              {where === 'have' && (
+                <div className="flex gap-2">
+                  <Input className="font-mono text-xs" value={clone} readOnly placeholder="Where it's cloned" aria-label="Your clone" />
+                  <Button variant="outline" onClick={pick}>
+                    Browse…
+                  </Button>
+                </div>
+              )}
+              <span className="text-xs text-muted-foreground">
+                {where === 'clone'
+                  ? "Floodlight fetches the branch's latest commit into its own folder (that commit only, no history) and reads the repo at it, read only. Uses the access git already has on this machine, so a private repo works when git here can reach it; it never asks for credentials. Other devices fetch the same commit when their git can reach it. Read the latest whenever you want newer code."
+                  : where === 'have'
+                    ? 'Floodlight reads it from there and follows the branch as it changes; it never changes your checkout.'
+                    : "Claude can still map it, but Floodlight can't read its code: no test counts, pages or CI/CD until it's cloned."}
+              </span>
             </div>
           </Field>
           <div className="flex items-center justify-between gap-4 rounded-lg border bg-card px-3 py-2.5">
@@ -399,8 +465,8 @@ function ConnectRepo({ open, onDone }: { open: boolean; onDone: (r: (Handoff & {
             <Button variant="ghost" onClick={() => onDone(null)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!url.trim() || busy}>
-              {busy ? 'Connecting…' : 'Connect'}
+            <Button type="submit" disabled={!url.trim() || busy || (where === 'have' && !clone)}>
+              {busy ? (where === 'clone' ? 'Fetching…' : 'Connecting…') : where === 'clone' ? 'Fetch and connect' : 'Connect'}
             </Button>
           </DialogFooter>
         </form>
@@ -422,7 +488,7 @@ function HandoffNote({ handoff, onClose }: { handoff: Handoff & { title: string 
           ? 'Claude Code started in a new terminal with this prompt. The map updates as it works.'
           : `${handoff.error ? `${handoff.error} ` : ''}Paste this into Claude (Claude Code or Claude Desktop, with Floodlight added): the map updates as it works.`}
       </Note>
-      <pre className="overflow-x-auto rounded-md border bg-[#0c0c0c] p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-text-2">{handoff.prompt}</pre>
+      <pre className="overflow-x-auto rounded-md border bg-[var(--c-0c0c0c)] p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-text-2">{handoff.prompt}</pre>
       <div className="flex gap-2">
         <Button variant="outline" size="sm" onClick={() => void navigator.clipboard.writeText(handoff.prompt).then(() => setCopied(true))}>
           {copied ? <Check /> : <Copy />}

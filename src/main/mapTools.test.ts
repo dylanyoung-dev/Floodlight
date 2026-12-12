@@ -27,7 +27,7 @@ function setup(): { ops: MapOps; state: { project: ProjectConfig; layout: MapLay
     flows: [] as SavedFlow[],
     draft: null as SavedFlow | null
   }
-  const snap: Snapshot = { project: 'p', repo: 'P', repoPath: '/r', takenAt: 1, surfaces: [{ id: 'orch', name: 'Orchestrator', layer: 'public', tests: { unit: 10 }, coverage: { files: 4, tested: 3 } }, { id: 'demo', name: 'Demo', layer: 'public', audience: 'customers', tests: {} }], edges: [{ from: 'orch', to: 'pg' }], gaps: [] }
+  const snap: Snapshot = { project: 'p', repo: 'P', repoPath: '/r', takenAt: 1, surfaces: [{ id: 'orch', name: 'Orchestrator', layer: 'public', ext: { testing: { counts: { unit: 10 }, files: {}, specs: [], coverage: { files: 4, tested: 3 } } } }, { id: 'demo', name: 'Demo', layer: 'public', audience: 'customers' }], edges: [{ from: 'orch', to: 'pg' }], findings: [] }
   const ops: MapOps = {
     project: () => state.project,
     snapshot: () => snap,
@@ -179,5 +179,98 @@ describe('the map over MCP', () => {
     callMapTool(ops, 'remove_node', { id: 'pg' })
     expect(state.project.sections.find((s) => s.id === 'pg')!.enabled).toBe(false) // detected: turned off, not deleted
     expect(state.project.edges).toEqual([])
+  })
+})
+
+describe('environments over MCP', () => {
+  it('sets which environments a node and a line are in, and links a node to Sentry', () => {
+    const { ops, state } = setup()
+    expect(callMapTool(ops, 'set_environments', { id: 'demo', in: ['default', 'uat'] })).toEqual({ node: 'Demo', in: ['Production', 'UAT'] })
+    expect(state.project.sections.find((c) => c.id === 'demo')?.notIn).toEqual(['dev'])
+    callMapTool(ops, 'set_environments', { from: 'orch', to: 'pg', in: ['default'] })
+    expect(state.project.edges[0].notIn).toEqual(['uat', 'dev'])
+    callMapTool(ops, 'set_environments', { id: 'demo' }) // every one again
+    expect(state.project.sections.find((c) => c.id === 'demo')?.notIn).toBeUndefined()
+    expect(() => callMapTool(ops, 'set_environments', { id: 'demo', in: ['staging'] })).toThrow(/No environment staging/)
+    callMapTool(ops, 'link_node_to_sentry', { id: 'orch', project: 'acme-web', filter: 'transaction:/app/*' })
+    expect(state.project.sections.find((c) => c.id === 'orch')?.resources).toEqual([{ provider: 'sentry', kind: 'project', id: 'acme-web', filter: 'transaction:/app/*' }])
+    callMapTool(ops, 'link_node_to_sentry', { id: 'orch', project: '' })
+    expect(state.project.sections.find((c) => c.id === 'orch')?.resources).toBeUndefined()
+  })
+})
+
+describe('the configuration over MCP', () => {
+  it('reads it all in one place', () => {
+    const { ops } = setup()
+    const c = callMapTool(ops, 'get_configuration', {}) as { name: string; environments: { id: string }[]; extensions: { id: string; on: boolean; required?: boolean }[]; sentry: { connected: boolean } }
+    expect(c.name).toBe('P')
+    expect(c.environments.map((e) => e.id)).toEqual(['default', 'uat', 'dev'])
+    expect(c.extensions.filter((e) => e.on).map((e) => e.id)).toEqual(['code', 'testing', 'playwright', 'unit', 'pages', 'nextjs', 'aspnet', 'sitemap'])
+    expect(c.sentry).toEqual({ connected: false })
+  })
+  it('adds deployments, puts nodes in them, and builds addresses from them', () => {
+    const { ops, state } = setup()
+    const r = callMapTool(ops, 'set_deployment', { name: 'Orchestrator app', host: 'Vercel', urls: { default: 'https://app.acme.com/' }, nodes: ['orch', 'demo'] }) as { deployment: { id: string } }
+    expect(r.deployment.id).toBe('orchestrator-app')
+    expect(state.project.sections.filter((c) => c.deployments?.includes('orchestrator-app')).map((c) => c.id)).toEqual(['orch', 'demo'])
+    callMapTool(ops, 'set_node_url', { id: 'demo', path: 'demo' })
+    expect(callMapTool(ops, 'get_node', { id: 'demo' })).toMatchObject({ deployments: ['orchestrator-app'], path: '/demo', address: { url: 'https://app.acme.com/demo', from: 'deployment orchestrator-app' } })
+    // nodes is the whole list: demo leaves it
+    callMapTool(ops, 'set_deployment', { id: 'orchestrator-app', nodes: ['orch'] })
+    expect(state.project.sections.find((c) => c.id === 'demo')?.deployments).toBeUndefined()
+    expect(() => callMapTool(ops, 'set_deployment', { id: 'nope' })).toThrow(/No deployment "nope"/)
+    expect(() => callMapTool(ops, 'set_deployment', { name: 'X', urls: { qa: 'https://x' } })).toThrow(/No environment "qa"/)
+    callMapTool(ops, 'remove_deployment', { id: 'orchestrator-app' })
+    expect(state.project.deployments).toEqual([])
+    expect(state.project.sections.find((c) => c.id === 'orch')?.deployments).toBeUndefined()
+  })
+  it('says which active plugins need configuration before they run', () => {
+    const { ops } = setup()
+    callMapTool(ops, 'set_extensions', { on: ['sentry', 'screenshots'] })
+    const ext = (o: typeof ops): Record<string, string | undefined> =>
+      Object.fromEntries((callMapTool(o, 'get_configuration', {}) as { extensions: { id: string; needsConfiguration?: string }[] }).extensions.map((e) => [e.id, e.needsConfiguration]))
+    const before = ext({ ...ops, connected: () => false })
+    expect(before.sentry).toMatch(/not connected to Sentry/)
+    expect(before.errors).toBeUndefined()
+    // a web app's address is per node: it shows on the node, not here
+    expect(before.screenshots).toBeUndefined()
+    const after = ext({ ...ops, connected: () => true })
+    expect(after.sentry).toBeUndefined()
+  })
+  it('renames the workspace and defines the environment stack, keeping ids and dropping what pointed at a removed one', () => {
+    const { ops, state } = setup()
+    callMapTool(ops, 'rename_workspace', { name: 'Acme' })
+    expect(state.project.name).toBe('Acme')
+    callMapTool(ops, 'set_environments', { id: 'demo', in: ['default'] }) // not in uat or dev
+    const r = callMapTool(ops, 'set_environment_stack', { environments: [{ id: 'default', name: 'Prod' }, { name: 'Staging', sentry: 'staging' }, { id: 'dev', name: 'Dev', sentry: null }] }) as { dropped: string[] }
+    expect(state.project.environments).toEqual([{ id: 'default', name: 'Prod', sentry: 'production' }, { id: 'staging', name: 'Staging', sentry: 'staging' }, { id: 'dev', name: 'Dev' }])
+    expect(r.dropped).toEqual(['UAT'])
+    expect(state.project.sections.find((c) => c.id === 'demo')?.notIn).toEqual(['dev'])
+    expect(() => callMapTool(ops, 'set_environment_stack', { environments: [{ id: 'qa', name: 'QA' }] })).toThrow(/No environment "qa" to keep/)
+  })
+  it('turns extensions on and off, never a required one', () => {
+    const { ops, state } = setup()
+    expect(callMapTool(ops, 'set_extensions', { on: ['errors'], off: ['playwright'] })).toEqual({ on: ['code', 'testing', 'unit', 'pages', 'nextjs', 'aspnet', 'sitemap', 'errors'], off: ['playwright', 'screenshots', 'cost', 'performance', 'sentry'] })
+    expect(state.project.extensions).toEqual({ off: ['playwright'], on: ['errors'] })
+    callMapTool(ops, 'set_extensions', { on: ['playwright'], off: ['errors'] })
+    expect(state.project.extensions).toEqual({})
+    expect(() => callMapTool(ops, 'set_extensions', { off: ['testing'] })).toThrow(/can't be turned off/)
+  })
+  it('sets and removes test-kind rules, one per folder', () => {
+    const { ops, state } = setup()
+    callMapTool(ops, 'set_test_kind_rule', { path: './tests/smoke/', kind: 'smoke' })
+    callMapTool(ops, 'set_test_kind_rule', { path: 'tests/smoke', kind: 'regression', node: 'orch' })
+    expect(state.project.kindRules).toEqual([{ path: 'tests/smoke', kind: 'regression', section: 'orch', source: 'set over MCP' }])
+    callMapTool(ops, 'remove_test_kind_rule', { path: 'tests/smoke' })
+    expect(state.project.kindRules).toEqual([])
+  })
+  it('hides a line found from tests instead of refusing, and link_nodes shows it again', () => {
+    const { ops, state } = setup()
+    const snap = ops.snapshot()!
+    snap.edges.push({ from: 'demo', to: 'pg', auto: true })
+    expect(callMapTool(ops, 'unlink_nodes', { from: 'demo', to: 'pg' })).toMatchObject({ hidden: { from: 'demo', to: 'pg' } })
+    expect(state.layout.hidden).toEqual(['demo>pg'])
+    callMapTool(ops, 'link_nodes', { from: 'demo', to: 'pg' })
+    expect(state.layout.hidden).toEqual([])
   })
 })

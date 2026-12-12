@@ -1,3 +1,4 @@
+import { testsOf, coverageOf, reachOf } from '../../../shared/extensions'
 import type { Audience, Counts, Edge as MapEdge, Kind, LayerId, MapLayout, MapView, Snapshot, Surface } from '../../../shared/types'
 import { AUDIENCES, KINDS, LAYERS, kindsCovered, total } from '../../../shared/types'
 import { fmt } from '../util'
@@ -81,7 +82,7 @@ export function groupRows(surfaces: Surface[], by: GroupBy): Group[][] {
 
 // ---- chips ----
 export const chipText = (s: Surface): string => {
-  const n = total(s.tests)
+  const n = total(testsOf(s))
   return n ? fmt(n) : 'no tests'
 }
 
@@ -213,7 +214,7 @@ function columnsFor(items: Surface[], edges: MapEdge[], centerX: Map<string, num
 
 // Inside one section: its smaller sections, most tests first.
 export function layoutInside(parent: Surface, kids: Surface[]): Placed[] {
-  const sorted = [...kids].sort((a, b) => total(b.tests) - total(a.tests) || a.name.localeCompare(b.name))
+  const sorted = [...kids].sort((a, b) => total(testsOf(b)) - total(testsOf(a)) || a.name.localeCompare(b.name))
   return [wrapped({ id: `inside-${parent.id}`, label: parent.name, hint: `${kids.length} inside`, items: sorted }, INDENT, 0)]
 }
 
@@ -309,14 +310,14 @@ export const countsText = (c: Counts): string =>
 
 // The card's third line, in parts so mocked and real each take their own colour.
 export function reachParts(s: Surface): { text: string; tone: 'real' | 'mocked' | 'kinds' }[] {
-  const { real, mocked } = s.reach ?? {}
+  const { real, mocked } = reachOf(s) ?? {}
   if (mocked && real) return [{ text: `mocked ${fmt(mocked)}`, tone: 'mocked' }, { text: `real ${fmt(real)}`, tone: 'real' }]
   if (real) return [{ text: `real in ${fmt(real)} files`, tone: 'real' }]
   if (mocked) return [{ text: `mocked in ${fmt(mocked)} files`, tone: 'mocked' }]
   // The ring shows the kinds; say how much of the code a test reaches, when that's known.
-  const c = s.coverage
+  const c = coverageOf(s)
   if (c?.files) return [{ text: `${Math.round((c.tested / c.files) * 100)}% of ${fmt(c.files)} files tested`, tone: 'kinds' }]
-  return [{ text: `${kindsCovered(s.tests)} of 4 kinds`, tone: 'kinds' }]
+  return [{ text: `${kindsCovered(testsOf(s))} of 4 kinds`, tone: 'kinds' }]
 }
 export const reachText = (s: Surface): string =>
   reachParts(s)
@@ -324,10 +325,10 @@ export const reachText = (s: Surface): string =>
     .join(' · ')
 
 export function level(s: Surface, kind: Kind | 'all'): 'strong' | 'partial' | 'none' {
-  if (kind !== 'all') return (s.tests[kind] ?? 0) > 0 ? 'strong' : 'none'
-  const n = kindsCovered(s.tests)
-  if (n >= 3 || (s.reach?.real ?? 0) >= 10) return 'strong'
-  return total(s.tests) > 0 ? 'partial' : 'none'
+  if (kind !== 'all') return (testsOf(s)[kind] ?? 0) > 0 ? 'strong' : 'none'
+  const n = kindsCovered(testsOf(s))
+  if (n >= 3 || (reachOf(s)?.real ?? 0) >= 10) return 'strong'
+  return total(testsOf(s)) > 0 ? 'partial' : 'none'
 }
 
 // What the selected section is, in the words the map uses.

@@ -1,5 +1,8 @@
+import type { Deployment } from './deployments'
 import type { NodeSchema, SchemaSummary } from './schema'
 import type { SavedFlow } from './flows'
+import type { ConnectionStatus, ExtensionId, Finding, NodeExtensions, ResourceRef, SnapshotExtensions, TestFramework } from './extensions'
+import type { Environment } from './environments'
 // Types shared by the main process, the preload bridge and the renderer.
 
 // The kinds of test Floodlight counts. "tooling" is tests of the factory itself (CI scripts, hooks).
@@ -30,24 +33,9 @@ export interface Surface {
   group?: string // dashed group label, e.g. "Control Plane · Vercel"
   path?: string // where it lives in the repo, e.g. apps/orchestrator
   blurb?: string
-  tests: Counts // test counts by kind
-  files?: Counts // test files by kind
-  reach?: Reach
   tech?: Tech // what it is, as chosen in the section's configuration
   techGuess?: Tech // what the read thinks it is: offered in the configuration, never applied by itself
-  // Potential coverage: the section's source files, and how many a test reaches (imports or is named after).
-  coverage?: { files: number; tested: number; untested?: string[] }
-  features?: Feature[]
-  specs?: Spec[]
-  gaps?: Gap[]
-}
-
-export interface Feature {
-  name: string
-  unit: number
-  smoke: number | 'stub'
-  regression: number
-  screens: number
+  ext?: NodeExtensions // what each extension knows about it (tests, later cost…), under the extension's name
 }
 
 // One test, by name: what the Specs page lists.
@@ -59,18 +47,13 @@ export interface TestCase {
   kind: Kind
   section: string // the section the file counts toward
   skip?: boolean
+  framework?: TestFramework // the extension that found it
 }
 
 export interface Spec {
   path: string
   kind: Kind
   tests: number
-}
-
-export interface Gap {
-  text: string
-  missing: number
-  of: number
 }
 
 // The horizontal bands of the map, public on top, internal below.
@@ -130,6 +113,7 @@ export interface Edge {
   mockedFiles?: number // test files that mock it
   basis?: 'code' | 'inferred' | 'hand' // read from code, inferred, or added by hand
   evidence?: string[] // the files that show it
+  notIn?: string[] // environments this line isn't in (ids)
 }
 
 export const LAYER_NAME: Record<LayerId, string> = {
@@ -206,6 +190,17 @@ export interface Pipeline {
   kind: 'deploy' | 'checks' | 'manual' // deploys something; runs checks on PRs or pushes; manual or scheduled only
 }
 
+// A rule for finding a web app's pages by its files, written by Claude after reading the code, for a
+// framework Floodlight has no reader of its own for (or to correct one). Each file matching `files` under
+// `root` is a route: its path under root, without the extension; "index", "page" and "route" files are
+// their folder; [id] and $id are :id; [...x] is *; (group) folders add nothing.
+export interface RouteRule {
+  files: string // a glob, from the repo's root: "web/src/pages/**/*.vue"
+  root: string // the folder that's the site's "/": "web/src/pages"
+  kind?: 'page' | 'api' // page when absent
+  prefix?: string // put before each route: "/api"
+}
+
 export interface SectionConfig {
   id: string
   name: string
@@ -224,11 +219,19 @@ export interface SectionConfig {
   // Or: test files that import any of these modules (counted in addition to their folder's section).
   // A file that vi.mock()s / jest.mock()s the module counts as mocked, otherwise as real.
   imports?: string[]
+  routes?: RouteRule[] // Pages: where its pages are, as Claude worked out from the code (any framework)
   // What it is: a type and the services it's built on, picked in Project configuration. The map shows
   // icons for these. The read suggests some (Surface.techGuess) but never sets them.
   tech?: Tech
   basis?: 'code' | 'inferred' | 'hand' // read from code, inferred by whoever mapped it, or added by hand
   evidence?: string[] // the files that show it, repo-relative
+  // What it is in outside services: its Sentry project, later its AWS resources. The extensions that read
+  // those services find its numbers through these. Kept in the workspace, the same for everyone.
+  resources?: ResourceRef[]
+  notIn?: string[] // environments it isn't deployed in (ids): gone from their flow
+  urls?: Record<string, string> // its own address in each environment (by id), when it isn't its deployment's: where Screenshots opens its pages
+  deployments?: string[] // the deployments it ships in (ids, ProjectConfig.deployments); a shared package can be in several
+  urlPath?: string // its path under its deployment's address ("/api"), when it has one
 }
 
 // Test files under a folder are of this kind. Detected from Playwright projects. Deepest folder wins;
@@ -258,6 +261,7 @@ export interface RepoRef {
   available?: boolean // cloned on this device: what needs the code (tests, coverage, refresh) can run
   mapped?: boolean // its structure is here (mapped, or the file read)
   commit?: string // the commit its structure was mapped from
+  pin?: string // read at this commit, from Floodlight's own copy (fetched on each device that can reach it)
 }
 
 export interface ProjectConfig {
@@ -268,6 +272,9 @@ export interface ProjectConfig {
   sections: SectionConfig[]
   kindRules: KindRule[]
   edges: Edge[]
+  extensions?: { off?: ExtensionId[]; on?: ExtensionId[] } // turned off (never a required one), and turned on (one that's off by default)
+  environments?: Environment[] // top of the stack (Production) first; see shared/environments.ts
+  deployments?: Deployment[] // what's built and shipped as a unit (see shared/deployments.ts)
   createdAt: number
   detectedAt?: number
   savedAt?: number
@@ -320,14 +327,14 @@ export interface Snapshot {
   configSig?: string // the structure it was read with: a new one means read again
   repoShas?: Record<string, string> // each repo's commit read
   version?: number // the scanner that made it (SCAN_VERSION)
-  tests?: TestCase[] // every test found, by name
   takenAt: number
   surfaces: Surface[]
   // What's inside each section on the map: its smaller sections (feature folders, route groups, single
   // Lambdas) that aren't on the map themselves, each counted on its own. Keyed by the parent's id.
   children?: Record<string, Surface[]>
   edges: Edge[]
-  gaps: Gap[]
+  ext?: SnapshotExtensions // each extension's data on the whole read (every test by name…)
+  findings: Finding[] // what's worth acting on, from every extension (the Gaps page)
 }
 
 // What the branch watcher is doing, for the top bar.
@@ -355,7 +362,9 @@ export interface Settings {
   environment: string // which environment's live data to show
   device: string // this device's name, recorded with each workspace version it saves
   apiKey: boolean // an API key is stored (encrypted, on this device), for a built-in agent later
+  theme: Theme // this device's look
 }
+export type Theme = 'dark' | 'light' | 'system'
 export interface WorkspaceRef {
   id: string
   name: string
@@ -376,6 +385,8 @@ export interface RepoInfoView {
   mode: 'watched' | 'readonly'
   file?: string
   clonedHere: string | null
+  pin?: string // read from its URL alone, at this commit
+  copy?: boolean // Floodlight's copy of it is on this device
   mappedFrom?: string
   mapped: boolean
   nodes: number
@@ -422,6 +433,14 @@ export interface UpdateState {
   error?: string
 }
 
+// Sentry on this device: connected or not, and to what. The token stays in the main process.
+export type SentryStatus = { connected: false } | { connected: true; org: string; url: string; projects?: number }
+export interface SentryProjectRef {
+  slug: string
+  name: string
+  platform?: string
+}
+
 export interface FloodlightApi {
   getSettings(): Promise<Settings>
   saveSettings(update: Partial<Settings>): Promise<Settings>
@@ -440,6 +459,21 @@ export interface FloodlightApi {
   onProject(cb: (c: ProjectConfig) => void): () => void // the configuration changed outside the window (Claude, over MCP)
   onLayout(cb: (l: MapLayout) => void): () => void // likewise the map layout
   setApiKey(key: string | null): Promise<Settings> // stored encrypted on this device, for a built-in agent later
+  sentryStatus(): Promise<SentryStatus>
+  // A plugin's connection on this device, from the fields it declares; checked before it's kept. Secret
+  // fields never come back.
+  connectionStatus(id: string): Promise<ConnectionStatus>
+  connect(id: string, values: Record<string, string>): Promise<ConnectionStatus | { error: string }>
+  disconnect(id: string): Promise<ConnectionStatus>
+  onOpenConfigure(cb: (plugin: string) => void): () => void // Claude asked for a plugin's connection: show its Configure
+  onConnectionsChanged(cb: (id: string) => void): () => void // connected on Floodlight's page
+  sentryProjects(): Promise<SentryProjectRef[] | { error: string }>
+  refreshServices(): Promise<void> // read cost, performance and errors again now
+  takeScreenshots(node: string): Promise<{ node: string; taken: number; failed: { route: string; error: string }[] } | { error: string }>
+  screenshotImage(key: string): Promise<string | null> // a data: URL
+  screenshotSignIn(node: string): Promise<void> // a window to sign in to the app; resolves when it's closed
+  screenshotSignOut(): Promise<void>
+  onShotsProgress(cb: (p: { node: string; done: number; of: number }) => void): () => void
 
   // The open workspace (its file, versions, conflicts) and its repos. The project above is it, composed.
   getWorkspaceState(): Promise<WorkspaceState | null>
@@ -453,8 +487,9 @@ export interface FloodlightApi {
   openWorkspace(file: string): Promise<WorkspaceRef | { error: string }>
   moveWorkspace(file: string): Promise<{ ok: true } | { error: string }>
   locateWorkspace(file: string): Promise<{ ok: true } | { error: string }> // the file is somewhere else on this device
-  connectRepo(repo: { url: string; name?: string; branch?: string; mode: 'watched' | 'readonly'; clonePath?: string }, launch: boolean): Promise<Handoff & { repo: RepoInfoView } | { error: string }>
-  updateRepo(id: string, patch: { name?: string; branch?: string | null; mode?: 'watched' | 'readonly'; clonePath?: string | null }): Promise<RepoInfoView | { error: string }>
+  pinLatest(id: string): Promise<RepoInfoView | { error: string }> // read it from its URL, at its branch's latest commit
+  connectRepo(repo: { url: string; name?: string; branch?: string; mode: 'watched' | 'readonly'; clonePath?: string; fromUrl?: boolean }, launch: boolean): Promise<Handoff & { repo: RepoInfoView } | { error: string }>
+  updateRepo(id: string, patch: { name?: string; branch?: string | null; mode?: 'watched' | 'readonly'; clonePath?: string | null; pin?: null }): Promise<RepoInfoView | { error: string }>
   removeRepo(id: string): Promise<unknown>
   handoff(task: 'onboard' | 'add_repository' | 'refresh', repo: string | undefined, launch: boolean): Promise<Handoff> // a mapping task, to Claude
   structureHistory(repo: string): Promise<{ sha: string; at: number; author: string; subject: string }[] | { error: string }> // a watched repo's structure file

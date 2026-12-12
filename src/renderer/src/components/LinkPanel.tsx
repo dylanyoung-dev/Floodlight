@@ -3,6 +3,8 @@ import type { Edge, LinkKind, LinkTiming } from '../../../shared/types'
 import { LINK_KINDS, LINK_TIMINGS, timingOf } from '../../../shared/types'
 import { SPEC_EXAMPLE, parseRoutes } from '../../../shared/openapi'
 import { ArrowLeft, ChevronRight, Sparkles, Trash2 } from 'lucide-react'
+import type { Environment } from '../../../shared/environments'
+import { EnvironmentToggles } from '../flow/EnvironmentStack'
 import { Chip, Pane, PaneBlock, PaneHead, PaneNote, PaneSub, PaneTitle, Pills, Prop, Props as PropList } from './pane'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -16,13 +18,15 @@ interface Props {
   onSelectNode: (id: string) => void
   onChange: (from: string, to: string, patch: Partial<Edge>) => void
   onUnlink: (from: string, to: string) => void
+  environments?: Environment[] // the workspace's, top of the stack first
+  notInOf?: (from: string, to: string) => string[] | undefined // the environments a link isn't in
 }
 
 const key = (e: Pick<Edge, 'from' | 'to'>): string => `${e.from}>${e.to}`
 
 // A link, picked by clicking its line: what it is (how and when), what it uses, and how it's tested.
 // A line between groups stands for several links: they're listed first, and picking one opens it.
-export default function LinkPanel({ links, names, drawn, onSelectNode, onChange, onUnlink }: Props): JSX.Element {
+export default function LinkPanel({ links, names, drawn, onSelectNode, onChange, onUnlink, environments, notInOf }: Props): JSX.Element {
   const [one, setOne] = useState<string | null>(null)
   const ids = links.map(key).join(',')
   useEffect(() => setOne(links.length === 1 ? key(links[0]) : null), [ids]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -144,13 +148,19 @@ export default function LinkPanel({ links, names, drawn, onSelectNode, onChange,
 
       {!kind?.spec && (e.endpoints?.length ?? 0) > 0 && (
         <PaneBlock title={kind?.endpoints ?? 'Uses'} meta={e.endpoints!.length}>
-          <ul className="overflow-hidden rounded-lg border bg-[#0c0c0c] font-mono text-xs">
+          <ul className="overflow-hidden rounded-lg border bg-[var(--c-0c0c0c)] font-mono text-xs">
             {e.endpoints!.map((x) => (
-              <li key={x} className="border-b border-[#1c1c1c] px-3 py-1.5 [overflow-wrap:anywhere] last:border-b-0">
+              <li key={x} className="border-b border-[var(--c-1c1c1c)] px-3 py-1.5 [overflow-wrap:anywhere] last:border-b-0">
                 {x}
               </li>
             ))}
           </ul>
+        </PaneBlock>
+      )}
+
+      {environments && environments.length > 1 && (
+        <PaneBlock title="Environments" meta={notInOf?.(e.from, e.to)?.length ? `not in ${notInOf(e.from, e.to)!.length}` : 'in every one'}>
+          <EnvironmentToggles environments={environments} notIn={notInOf?.(e.from, e.to)} onChange={(notIn) => set({ notIn: notIn.length ? notIn : undefined })} />
         </PaneBlock>
       )}
 
@@ -209,10 +219,10 @@ function SpecField({ label, value, onDone }: { label: string; value: string; onD
         <span className="text-xs text-destructive">{parsed.error}</span>
       ) : (
         parsed.routes.length > 0 && (
-          <div className="flex flex-col overflow-hidden rounded-lg border bg-[#0c0c0c]">
+          <div className="flex flex-col overflow-hidden rounded-lg border bg-[var(--c-0c0c0c)]">
             {parsed.routes.map((r, i) => (
-              <div key={i} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-[#1c1c1c] px-2.5 py-1.5 last:border-b-0">
-                <span className={cn('min-w-12 rounded-[5px] px-1.5 py-px text-center text-[10.5px] font-bold tracking-wide', METHOD[r.method.toLowerCase()] ?? 'bg-[#1c1c1c] text-muted-foreground')}>{r.method}</span>
+              <div key={i} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-[var(--c-1c1c1c)] px-2.5 py-1.5 last:border-b-0">
+                <span className={cn('min-w-12 rounded-[5px] px-1.5 py-px text-center text-[10.5px] font-bold tracking-wide', METHOD[r.method.toLowerCase()] ?? 'bg-[var(--c-1c1c1c)] text-muted-foreground')}>{r.method}</span>
                 <span className="font-mono text-xs">{r.path}</span>
                 {r.summary && <span className="text-xs text-muted-foreground">{r.summary}</span>}
                 {(r.params || r.body || r.responses) && (
@@ -230,11 +240,11 @@ function SpecField({ label, value, onDone }: { label: string; value: string; onD
 }
 
 const METHOD: Record<string, string> = {
-  get: 'bg-[#13233a] text-[#8ab4ff]',
-  post: 'bg-[#1d2a0c] text-lime',
-  put: 'bg-[#2e2410] text-[#f2b950]',
-  patch: 'bg-[#2e2410] text-[#f2b950]',
-  delete: 'bg-[#33150f] text-[#ff7a6b]'
+  get: 'bg-[var(--c-13233a)] text-[var(--c-8ab4ff)]',
+  post: 'bg-[var(--c-1d2a0c)] text-lime',
+  put: 'bg-[var(--c-2e2410)] text-[var(--c-f2b950)]',
+  patch: 'bg-[var(--c-2e2410)] text-[var(--c-f2b950)]',
+  delete: 'bg-[var(--c-33150f)] text-[var(--c-ff7a6b)]'
 }
 
 // A text box that saves when you leave it (or press Enter, on one line).

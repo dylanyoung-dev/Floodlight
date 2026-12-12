@@ -32,10 +32,13 @@ function saved() {
 }
 const savedTools = () => saved().tools || []
 
+// What the client said it can do when it connected: Floodlight asks for a plugin's secret through URL
+// mode elicitation only when the client can open a URL for the person (MCP 2025-11-25).
+let elicitation = ''
 function post(i, body) {
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { host: '127.0.0.1', port: i.port, path: '/mcp', method: 'POST', timeout: 300000, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${i.token}`, 'Content-Length': Buffer.byteLength(body) } },
+      { host: '127.0.0.1', port: i.port, path: '/mcp', method: 'POST', timeout: 300000, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${i.token}`, 'Content-Length': Buffer.byteLength(body), ...(elicitation ? { 'X-Floodlight-Elicitation': elicitation } : {}) } },
       (res) => {
         let data = ''
         res.setEncoding('utf8')
@@ -75,6 +78,11 @@ async function handle(line) {
     msg = JSON.parse(line)
   } catch {
     return out({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })
+  }
+  if (msg.method === 'initialize') {
+    const e = msg.params && msg.params.capabilities && msg.params.capabilities.elicitation
+    // An empty elicitation object means form mode only (the older spec).
+    elicitation = e ? [e.form || !Object.keys(e).length ? 'form' : '', e.url ? 'url' : ''].filter(Boolean).join(',') : ''
   }
   const i = info()
   if (!i) return offline(msg, NOT_RUNNING)

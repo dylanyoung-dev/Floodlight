@@ -1,22 +1,35 @@
+import type { Addressing, ExtensionView } from '../extensions/types'
+import type { Deployment } from '../../../shared/deployments'
+import DeploymentPicker from './DeploymentPicker'
+import type { ResourceRef } from '../../../shared/extensions'
+import type { Environment } from '../../../shared/environments'
+import { EnvironmentToggles } from '../flow/EnvironmentStack'
 import { useEffect, useState } from 'react'
 import GearMenu, { EditField } from './GearMenu'
 import TechIcons from '../flow/TechIcons'
 import Links from './Links'
 import type { ComponentProps } from 'react'
-import type { Counts, Kind, NodeCategory, NodeRole, SectionConfig, Surface, Tech } from '../../../shared/types'
+import type { Counts, NodeCategory, NodeRole, SectionConfig, Surface, Tech } from '../../../shared/types'
 import { NODE_CATEGORIES, NODE_ROLES, categoryOf } from '../../../shared/types'
 import TechPicker from './TechPicker'
 import { SCHEMA_KINDS, type SchemaSummary } from '../../../shared/schema'
-import { KIND_LABEL, total } from '../../../shared/types'
-import { fmt, plural, signed } from '../util'
-import { partsNoun, roleOf } from '../flow/layout'
-import { ChevronRight, Database, Maximize2, Play } from 'lucide-react'
-import { LEGEND, ListRow, Pane, PaneBlock, PaneHead, PaneNote, PaneSub, PaneTitle, Pills, Prop, Props as PropList, RowName, Segments, Tiles, type Tier } from './pane'
+import { fmt } from '../util'
+import { roleOf } from '../flow/layout'
+import { Database, Maximize2, Play } from 'lucide-react'
+import { Pane, PaneBlock, PaneHead, PaneNote, PaneSub, PaneTitle, Pills, Prop, Props as PropList } from './pane'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
 
 interface Props {
   surface: Surface
+  views: ExtensionView[] // the extensions that ran: each adds its blocks
+  onResources?: (resources: ResourceRef[]) => void // its links to outside services
+  environments?: Environment[] // the workspace's, top of the stack first
+  onNotIn?: (notIn: string[]) => void // the environments it isn't deployed in
+  environment?: Environment // the one picked
+  addressing?: Addressing // its address in the picked environment
+  deployments?: Deployment[] // the workspace's
+  onDeployments?: (ids: string[]) => void // the ones it ships in
+  onNewDeployment?: (name: string) => void // a new one, with it in
   drift?: Counts
   inside?: Surface[] // its smaller sections, when it has any and its own map isn't already open
   others: { name: string; parts: number; noun: string }[] // other sections with their own map, for the note
@@ -35,79 +48,9 @@ interface Props {
   links?: Omit<ComponentProps<typeof Links>, 'id' | 'picking' | 'onPicked' | 'onSelect'> // its lines to other nodes, when it's on the map
 }
 
-// Each smaller section by the best kind of test it has, as the design's bar shows routes.
-const tierOf = (c: Counts): Tier => (c.regression || c.e2e ? 'regression' : c.smoke ? 'smoke' : total(c) ? 'unit' : 'none')
-const TIERS: { id: Tier; label: string }[] = [
-  { id: 'regression', label: 'regression' },
-  { id: 'smoke', label: 'smoke only' },
-  { id: 'unit', label: 'unit only' },
-  { id: 'none', label: 'untested' }
-]
-
-function Inside({ parent, kids, onSelect }: { parent: Surface; kids: Surface[]; onSelect: (id: string) => void }): JSX.Element {
-  const sorted = [...kids].sort((a, b) => total(b.tests) - total(a.tests))
-  const by = Object.fromEntries(TIERS.map((t) => [t.id, sorted.filter((k) => tierOf(k.tests) === t.id).length])) as Record<Tier, number>
-  const tests = sorted.reduce((a, k) => a + total(k.tests), 0)
-  return (
-    <PaneBlock title="Inside this node" meta={`${fmt(tests)} tests in ${plural(kids.length, partsNoun(parent, 1), partsNoun(parent, 2))}`}>
-      <Segments parts={TIERS.map((t) => [t.id, by[t.id]])} height={10} label={TIERS.map((t) => `${by[t.id]} ${t.label}`).join(', ')} />
-      <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-xs text-muted-foreground">
-        {TIERS.map((t) => (
-          <span key={t.id}>
-            <b className={cn('font-semibold', LEGEND[t.id])}>{fmt(by[t.id])}</b> {t.label}
-          </span>
-        ))}
-      </div>
-      <div className="mt-1">
-        {sorted.slice(0, 7).map((k) => {
-          const n = total(k.tests)
-          return (
-            <ListRow key={k.id} onClick={() => onSelect(k.id)}>
-              <RowName mono name={k.name.replace(`${parent.name} · `, '')} count={`${k.coverage?.files ? `${Math.round((k.coverage.tested / k.coverage.files) * 100)}% of files · ` : ''}${n ? plural(n, 'test') : 'no tests'}`} />
-              <Segments
-                parts={n ? [['regression', (k.tests.regression ?? 0) + (k.tests.e2e ?? 0)], ['smoke', k.tests.smoke ?? 0], ['unit', (k.tests.unit ?? 0) + (k.tests.tooling ?? 0)]] : [['none', 1]]}
-                height={5}
-                label={n ? `${k.tests.regression ?? 0} regression, ${k.tests.smoke ?? 0} smoke, ${k.tests.unit ?? 0} unit` : 'untested'}
-              />
-            </ListRow>
-          )
-        })}
-      </div>
-    </PaneBlock>
-  )
-}
-
-// Files with a test: the outer ring, with the files no test reaches.
-function Coverage({ c, usedBy }: { c: NonNullable<Surface['coverage']>; usedBy: boolean }): JSX.Element {
-  const pct = Math.round((c.tested / c.files) * 100)
-  const left = c.files - c.tested
-  return (
-    <PaneBlock title={usedBy ? 'Files that use it, with a test' : 'Files with a test'} meta={`${fmt(c.tested)} of ${fmt(c.files)} · ${pct}%`}>
-      <Segments parts={[['regression', c.tested], ['none', left]]} height={10} label={`${c.tested} of ${c.files} files tested`} />
-      <span className="text-xs text-muted-foreground">A file counts when a test imports it or is named after it. Mocking it doesn't count.</span>
-      {left > 0 && c.untested && (
-        <details className="group/u text-xs text-muted-foreground">
-          <summary className="flex cursor-pointer list-none items-center gap-1 py-0.5 hover:text-foreground [&::-webkit-details-marker]:hidden">
-            <ChevronRight className="size-3.5 transition-transform group-open/u:rotate-90" />
-            {plural(left, 'file')} without a test{left > c.untested.length ? `, first ${c.untested.length}` : ''}
-          </summary>
-          <div className="mt-1 max-h-72 overflow-auto rounded-md border bg-[#0c0c0c] px-2.5 py-1">
-            {c.untested.map((u) => (
-              <div key={u} className="border-b border-[#1c1c1c] py-1 font-mono text-[11px] [overflow-wrap:anywhere] text-text-2 last:border-b-0">
-                {u}
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
-    </PaneBlock>
-  )
-}
-
-const TILES: Kind[] = ['unit', 'smoke', 'regression']
-
-// The right-hand pane, as FlowMap.dc.html draws it: what's selected, its tests by kind and what's inside it.
-export default function DetailPanel({ surface: s, drift, inside, others, onOpen, onSelect, section, onRename, onRemove, startRename, onRenameStarted, links, onRole, onCategory, onTech, schema, onOpenSchema }: Props): JSX.Element {
+// The right-hand pane, as FlowMap.dc.html draws it: what's selected and what it is, then each extension's
+// blocks (Testing: its tests by kind and coverage), its links, and the extensions' details (what's inside it).
+export default function DetailPanel({ surface: s, views, onResources, environments, onNotIn, environment, addressing, deployments, onDeployments, onNewDeployment, drift, inside, others, onOpen, onSelect, section, onRename, onRemove, startRename, onRenameStarted, links, onRole, onCategory, onTech, schema, onOpenSchema }: Props): JSX.Element {
   const [renaming, setRenaming] = useState(false)
   const [picking, setPicking] = useState(false)
   useEffect(() => setRenaming(false), [s.id])
@@ -118,8 +61,6 @@ export default function DetailPanel({ surface: s, drift, inside, others, onOpen,
     }
   }, [startRename, s.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const deletes = section?.source === 'user' && !section.paths?.length && !section.imports?.length
-  // Unit, smoke and regression always; e2e and tooling when there are any.
-  const tiles = [...TILES, ...(['e2e', 'tooling'] as Kind[]).filter((k) => s.tests[k])]
   const sub = [s.blurb, s.path].filter(Boolean).join(' ')
   const note = others.filter((o) => o.name !== s.name).slice(0, 3)
   const kindOf = SCHEMA_KINDS.find((k) => k.id === schema?.kind)
@@ -151,13 +92,11 @@ export default function DetailPanel({ surface: s, drift, inside, others, onOpen,
       </PaneHead>
 
       {/* What it is: set by hand, and what the flow map is laid out by. */}
-      {section && (onTech || onRole || onCategory) && (
+      {section && (onTech || onRole || onCategory || onDeployments) && (
         <PropList>
           {onTech && (
             <Prop label="Type & stack" stacked>
-              <div className="tech-inline">
-                <TechPicker value={section.tech ?? s.tech} onChange={onTech} />
-              </div>
+              <TechPicker inline value={section.tech ?? s.tech} onChange={onTech} />
             </Prop>
           )}
           {onCategory && (
@@ -173,6 +112,11 @@ export default function DetailPanel({ surface: s, drift, inside, others, onOpen,
                 value={section.role}
                 onPick={(r) => onRole(section.role === r ? undefined : r)}
               />
+            </Prop>
+          )}
+          {onDeployments && onNewDeployment && (
+            <Prop label="Deployment">
+              <DeploymentPicker all={deployments ?? []} value={section.deployments ?? []} onChange={onDeployments} onNew={onNewDeployment} />
             </Prop>
           )}
         </PropList>
@@ -214,40 +158,17 @@ export default function DetailPanel({ surface: s, drift, inside, others, onOpen,
           Run
         </Button>
       </div>
-      {section?.source === 'user' && !section.paths?.length && !section.imports?.length && (
-        <PaneNote>No folders yet, so no tests count toward it. Give it folders or imports in Project configuration → Sections.</PaneNote>
-      )}
-
-      <Tiles
-        tiles={tiles.map((k) => ({
-          label: KIND_LABEL[k],
-          value: (
-            <>
-              {fmt(s.tests[k] ?? 0)}
-              {drift?.[k] ? <span className={cn('text-xs font-semibold', drift[k]! > 0 ? 'text-lime' : 'text-bad')}>{signed(drift[k]!)}</span> : null}
-            </>
-          ),
-          sub: plural(s.files?.[k] ?? 0, 'file')
-        }))}
-      />
-
-      {s.coverage && s.coverage.files > 0 && <Coverage c={s.coverage} usedBy={s.layer === 'data' || s.layer === 'outside'} />}
+      {views.map((v) => v.Summary && <v.Summary key={v.id} surface={s} drift={drift} inside={inside} section={section} onSelect={onSelect} onResources={section ? onResources : undefined} environment={environment} addressing={section ? addressing : undefined} onOpen={onOpen} ran={views.map((x) => x.id)} />)}
 
       {links && <Links id={s.id} {...links} picking={picking} onPicked={() => setPicking(false)} onSelect={onSelect} />}
 
-      {inside && inside.length > 0 && <Inside parent={s} kids={inside} onSelect={onSelect} />}
-
-      {!inside?.length && s.specs && s.specs.length > 0 && (
-        <PaneBlock title="Playwright specs" meta={fmt(s.specs.length)}>
-          <div>
-            {s.specs.slice(0, 50).map((sp) => (
-              <ListRow key={sp.path}>
-                <RowName mono name={sp.path} count={`${sp.kind} · ${plural(sp.tests, 'test')}`} />
-              </ListRow>
-            ))}
-          </div>
+      {section && onNotIn && environments && environments.length > 1 && (
+        <PaneBlock title="Environments" meta={section.notIn?.length ? `not in ${section.notIn.length}` : 'in every one'}>
+          <EnvironmentToggles environments={environments} notIn={section.notIn} onChange={onNotIn} />
         </PaneBlock>
       )}
+
+      {views.map((v) => v.Details && <v.Details key={v.id} surface={s} drift={drift} inside={inside} section={section} onSelect={onSelect} />)}
 
       {note.length > 0 && <PaneNote>Every node opens its own map the same way: {note.map((o) => `${o.name} opens its ${fmt(o.parts)} ${o.noun}`).join(', ')}.</PaneNote>}
     </Pane>

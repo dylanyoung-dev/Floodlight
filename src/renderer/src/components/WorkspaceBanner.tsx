@@ -63,7 +63,7 @@ export default function WorkspaceBanner({ onChanged }: { onChanged: () => void }
 function Banner({ tone, icon, children }: { tone: 'warn' | 'lime'; icon: ReactNode; children: ReactNode }): JSX.Element {
   return (
     <div
-      data-tw
+     
       role="alert"
       className={cn(
         'fixed top-16 left-1/2 z-20 flex w-max max-w-[min(860px,calc(100vw-280px))] -translate-x-1/2 items-center gap-3 rounded-xl border bg-popover px-4 py-3 shadow-[0_12px_40px_rgba(0,0,0,0.6)] animate-in fade-in-0 slide-in-from-top-2',

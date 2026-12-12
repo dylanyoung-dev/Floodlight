@@ -3,7 +3,7 @@ import type { Surface } from '../../../shared/types'
 import { arrange, countsText, groupRows, layout, reachText, targetOf, visibleEdges } from './layout'
 import { emptyLayout } from '../../../shared/types'
 
-const sf = (id: string, layer: Surface['layer'], extra: Partial<Surface> = {}): Surface => ({ id, name: id, layer, tests: { unit: 1 }, ...extra })
+const sf = (id: string, layer: Surface['layer'], extra: Partial<Surface> = {}): Surface => ({ id, name: id, layer, ext: { testing: { counts: { unit: 1 }, files: {}, specs: [] } }, ...extra })
 
 describe('canvas layout', () => {
   const surfaces = [
@@ -69,8 +69,8 @@ describe('canvas layout', () => {
 
   it('spells out counts and reach', () => {
     expect(countsText({ unit: 1155, smoke: 179, regression: 16 })).toBe('1,155 unit · 179 smoke · 16 regression')
-    expect(reachText(sf('pg', 'data', { reach: { mocked: 5, real: 3 } }))).toBe('mocked 5 · real 3')
-    expect(reachText(sf('s3', 'data', { reach: { real: 3 } }))).toBe('real in 3 files')
+    expect(reachText(sf('pg', 'data', { ext: { testing: { counts: {}, files: {}, specs: [], reach: { mocked: 5, real: 3 } } } }))).toBe('mocked 5 · real 3')
+    expect(reachText(sf('s3', 'data', { ext: { testing: { counts: {}, files: {}, specs: [], reach: { real: 3 } } } }))).toBe('real in 3 files')
   })
 
   it('puts groups and cards where the person moved them, and grows a group around its cards', () => {

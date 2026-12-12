@@ -15,7 +15,7 @@ function TooltipContent({ className, sideOffset = 6, children, ...props }: React
   return (
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Content
-        data-tw data-slot="tooltip-content"
+        data-slot="tooltip-content"
         sideOffset={sideOffset}
         className={cn(
           'z-50 w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) rounded-md border bg-popover px-2.5 py-1.5 text-xs text-balance text-popover-foreground shadow-lg animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',

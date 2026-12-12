@@ -2,7 +2,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes, timingSafeEqual } from 'crypto'
 import { rmSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
-import { MAP_TOOLS, callMapTool, type MapOps } from './mapTools'
+import { MAP_TOOLS, NeedsConnection, callMapTool, type MapOps } from './mapTools'
+import type { ConnectRequest } from './connectPage'
 import { PROMPTS, RESOURCES, WORKSPACE_TOOLS, WORKSPACE_TOOL_NAMES, callWorkspaceTool, promptText, skillText, type WorkspaceOps } from './workspaceTools'
 import { log } from './log'
 
@@ -16,7 +17,7 @@ import { log } from './log'
 // Changes go through the app's own saves (routed to the workspace's levels, see shared/workspace.ts), so
 // the window shows them at once. It writes to a repo only through open_pull_request, as a pull request.
 
-const PROTOCOL = '2025-06-18'
+const PROTOCOL = '2025-11-25'
 const MAX_BODY = 1024 * 1024
 const TOOLS = [...WORKSPACE_TOOLS, ...MAP_TOOLS]
 type Args = Record<string, unknown>
@@ -26,7 +27,15 @@ export class McpServer {
   private server: Server | null = null
   private token = ''
   constructor(
-    private ops: MapOps & WorkspaceOps & { version: string; afterCall?: () => void },
+    private ops: MapOps &
+      WorkspaceOps & {
+        version: string
+        afterCall?: () => void
+        // A one-time link to Floodlight's own page for a plugin's secret (URL mode elicitation).
+        connectLink?: (e: NeedsConnection) => Promise<ConnectRequest>
+        // For a client without URL mode: the plugin's Configure, opened in the Floodlight window.
+        openConfigure?: (plugin: string) => boolean // false: no window to show it in
+      },
     private infoFile: string
   ) {}
 
@@ -89,7 +98,9 @@ export class McpServer {
     }
     if (msg.id === undefined) return send(202) // a notification: nothing to answer
     const reply = (result: unknown): void => send(200, { jsonrpc: '2.0', id: msg.id, result })
-    const fail = (code: number, message: string): void => send(200, { jsonrpc: '2.0', id: msg.id, error: { code, message } })
+    const fail = (code: number, message: string, data?: unknown): void => send(200, { jsonrpc: '2.0', id: msg.id, error: { code, message, ...(data ? { data } : {}) } })
+    // The bridge says what the client can do: 'url' when it declared URL mode elicitation.
+    const canUrl = String(req.headers['x-floodlight-elicitation'] ?? '').split(',').includes('url')
 
     switch (msg.method) {
       case 'initialize':
@@ -127,10 +138,25 @@ export class McpServer {
         const name = str(msg.params?.name)
         const args = (msg.params?.arguments ?? {}) as Args
         try {
-          const out = WORKSPACE_TOOL_NAMES.has(name) ? await callWorkspaceTool(this.ops, name, args) : callMapTool(this.ops, name, args)
+          const out = WORKSPACE_TOOL_NAMES.has(name) ? await callWorkspaceTool(this.ops, name, args) : await callMapTool(this.ops, name, args)
           this.ops.afterCall?.()
           return reply({ content: [{ type: 'text', text: JSON.stringify(out, null, 1) }] })
         } catch (err) {
+          if (err instanceof NeedsConnection) {
+            if (canUrl && this.ops.connectLink) {
+              // URL mode elicitation (MCP 2025-11-25): the client opens Floodlight's page; the secret never comes through here.
+              const { url, elicitationId } = await this.ops.connectLink(err)
+              const message = `Connect ${err.service} for Floodlight. You type the token on Floodlight's own page, on this device; Claude never sees it.`
+              return fail(-32042, `${err.service} needs to be connected on this device.`, { elicitations: [{ mode: 'url', elicitationId, url, message }] })
+            }
+            // Without URL mode: say where to set it in Floodlight, and open it there when the window is up.
+            const shown = this.ops.openConfigure?.(err.plugin) ?? false
+            const where = `in Floodlight: workspace configuration → Extensions → ${err.service} → Configure`
+            return reply({
+              content: [{ type: 'text', text: `${err.service} isn't connected on this device. Ask the person to set it ${where}${shown ? ' (Floodlight has opened it in its window)' : ''}. The secret goes into Floodlight there, on this device, encrypted. Then call connect_service again to check. Never ask them for the token or accept one in the chat.` }],
+              isError: true
+            })
+          }
           return reply({ content: [{ type: 'text', text: (err as Error).message }], isError: true })
         }
       }

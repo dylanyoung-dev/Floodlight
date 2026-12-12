@@ -48,6 +48,46 @@ describe('workspace levels', () => {
     expect(there.repos[0]).toMatchObject({ path: '', available: false })
   })
 
+  it('keeps the extensions turned off in the workspace, and drops the setting when all are on again', () => {
+    const levels = levelsOf()
+    const p = compose(levels, { id: 'p-1' }, device)
+    expect(p.extensions).toBeUndefined()
+    const off = route(levels, { ...p, extensions: { off: ['playwright'] } }, 'app')
+    expect(off.levels.body.extensions).toEqual({ off: ['playwright'] })
+    expect(compose(off.levels, { id: 'p-1' }, device).extensions).toEqual({ off: ['playwright'] })
+    const on = route(off.levels, { ...p, extensions: { off: [] } }, 'app')
+    expect(on.levels.body.extensions).toBeUndefined()
+  })
+  it('keeps the environments, and where each node and line runs, in the workspace', () => {
+    const levels = levelsOf()
+    const p = compose(levels, { id: 'p-1' }, device)
+    expect(p.environments?.map((e) => e.name)).toEqual(['Production', 'UAT', 'Dev'])
+    const node = p.sections.find((c) => c.source === 'detected')!
+    const line = p.edges[0]
+    const next = route(levels, {
+      ...p,
+      environments: [...p.environments!].reverse(),
+      sections: p.sections.map((c) => (c.id === node.id ? { ...c, notIn: ['dev'], resources: [{ provider: 'sentry', kind: 'project', id: 'shop' }] } : c)),
+      edges: p.edges.map((e) => (e === line ? { ...e, notIn: ['uat'] } : e))
+    }, 'app')
+    const back = compose(next.levels, { id: 'p-1' }, device)
+    expect(back.environments?.map((e) => e.name)).toEqual(['Dev', 'UAT', 'Production'])
+    expect(back.sections.find((c) => c.id === node.id)).toMatchObject({ notIn: ['dev'], resources: [{ id: 'shop' }] })
+    expect(back.edges.find((e) => e.from === line.from && e.to === line.to)?.notIn).toEqual(['uat'])
+  })
+  it('keeps deployments, and which nodes ship in them, in the workspace', () => {
+    const levels = levelsOf()
+    const p = compose(levels, { id: 'p-1' }, device)
+    const next = route(levels, {
+      ...p,
+      deployments: [{ id: 'app', name: 'App', host: 'Vercel', urls: { default: 'https://app.acme.com' } }],
+      sections: p.sections.map((c) => (c.id === 'api' ? { ...c, deployments: ['app'], urlPath: '/api' } : c))
+    }, 'app')
+    expect(next.levels.body.deployments).toEqual([{ id: 'app', name: 'App', host: 'Vercel', urls: { default: 'https://app.acme.com' } }])
+    const back = compose(next.levels, { id: 'p-1' }, device)
+    expect(back.deployments?.[0].name).toBe('App')
+    expect(back.sections.find((c) => c.id === 'api')).toMatchObject({ deployments: ['app'], urlPath: '/api' })
+  })
   it('routes edits from the app to the workspace and from Claude to structure', () => {
     const levels = levelsOf()
     const p = compose(levels, { id: 'p-1' }, device)
