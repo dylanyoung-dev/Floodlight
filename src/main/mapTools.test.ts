@@ -274,3 +274,40 @@ describe('the configuration over MCP', () => {
     expect(state.layout.hidden).toEqual([])
   })
 })
+
+describe('what Claude asked to see and change', () => {
+  it('get_map has the deployments, environments, where it was read from, and the nodes off the map', () => {
+    const { ops } = setup()
+    callMapTool(ops, 'set_deployment', { name: 'App', host: 'Vercel', urls: { default: 'https://app.acme.com' }, nodes: ['orch'] })
+    const map = callMapTool(ops, 'get_map', {}) as Record<string, any>
+    expect(map.deployments).toEqual([{ id: 'app', name: 'App', host: 'Vercel', urls: { default: 'https://app.acme.com' }, nodes: ['orch'] }])
+    expect(map.nodes.find((n: { id: string }) => n.id === 'orch').deployments).toEqual(['app'])
+    expect(map.environments.map((e: { id: string }) => e.id)).toEqual(['default', 'uat', 'dev'])
+    expect(map.source.readAt).toBe(new Date(1).toISOString())
+    expect(map.offMap.nodes).toEqual([{ id: 'feat', name: 'Orchestrator · billing' }])
+  })
+  it('get_node gives only the fields asked for, and every environment’s address', () => {
+    const { ops } = setup()
+    callMapTool(ops, 'set_deployment', { name: 'App', urls: { default: 'https://app.acme.com', dev: 'http://localhost:3000' }, nodes: ['orch'] })
+    const n = callMapTool(ops, 'get_node', { id: 'orch', fields: ['deployments'] }) as Record<string, unknown>
+    expect(Object.keys(n).sort()).toEqual(['address', 'addresses', 'deployments', 'id', 'name', 'stack', 'type'])
+    expect(n.addresses).toEqual({ default: { url: 'https://app.acme.com', from: 'deployment app' }, dev: { url: 'http://localhost:3000', from: 'deployment app' } })
+    expect(() => callMapTool(ops, 'get_node', { id: 'orch', fields: ['nope'] })).toThrow(/No field nope/)
+  })
+  it('says what a pipeline ships, and adds one with no workflow file', () => {
+    const { ops, state } = setup()
+    const wf = { id: 'wf:main:.github/workflows/ci.yml', repo: 'main', file: '.github/workflows/ci.yml', name: 'CI', triggers: [], paths: [], jobs: [], deploys: [], touches: [], everything: true, kind: 'checks' as const }
+    ops.pipelines = () => [wf]
+    callMapTool(ops, 'set_deployment', { name: 'App', host: 'Vercel', nodes: ['orch'] })
+    callMapTool(ops, 'set_pipeline', { id: wf.id, environments: ['uat'] })
+    const r = callMapTool(ops, 'set_pipeline', { name: 'Vercel production', trigger: 'Push → main', deployments: ['app'], environments: ['default'], nodes: ['orch'] }) as { pipeline: { id: string } }
+    expect(r.pipeline.id).toBe('wf:vercel-production')
+    expect(state.project.pipelines).toEqual([
+      { id: wf.id, environments: ['uat'] },
+      { id: 'wf:vercel-production', name: 'Vercel production', trigger: 'Push → main', deployments: ['app'], environments: ['default'], nodes: ['orch'] }
+    ])
+    expect(() => callMapTool(ops, 'set_pipeline', { id: wf.id, environments: ['prod'] })).toThrow(/No environment "prod"/)
+    callMapTool(ops, 'remove_pipeline', { id: wf.id })
+    expect(state.project.pipelines?.map((p) => p.id)).toEqual(['wf:vercel-production'])
+  })
+})

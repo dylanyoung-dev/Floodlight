@@ -188,6 +188,24 @@ export interface Pipeline {
   touches: string[] // node ids
   everything: boolean // runs on any change (no paths filter, nothing narrower found)
   kind: 'deploy' | 'checks' | 'manual' // deploys something; runs checks on PRs or pushes; manual or scheduled only
+  deployments?: string[] // the deployments it ships (ids), as stated (PipelineNote)
+  environments?: string[] // the environments it ships to (ids), as stated
+  notes?: string
+  stated?: boolean // added by hand or by Claude, with no workflow file (a host's own git integration, say)
+}
+
+// What's said about a pipeline beyond its workflow file: which deployments it ships to which environments,
+// and the nodes it touches (replacing what the file's filters showed). With an id no workflow has
+// (wf:<name>), it's a pipeline of its own: one a host runs from its git integration, with no file in the repo.
+export interface PipelineNote {
+  id: string // a workflow's id (wf:repo:file), or wf:<name> for one of its own
+  name?: string // for one of its own
+  repo?: string
+  trigger?: string // for one of its own: "Push → main", "Pull request"
+  deployments?: string[]
+  environments?: string[]
+  nodes?: string[]
+  notes?: string
 }
 
 // A rule for finding a web app's pages by its files, written by Claude after reading the code, for a
@@ -275,6 +293,7 @@ export interface ProjectConfig {
   extensions?: { off?: ExtensionId[]; on?: ExtensionId[] } // turned off (never a required one), and turned on (one that's off by default)
   environments?: Environment[] // top of the stack (Production) first; see shared/environments.ts
   deployments?: Deployment[] // what's built and shipped as a unit (see shared/deployments.ts)
+  pipelines?: PipelineNote[] // what's said about the CI/CD beyond its workflow files (see main/pipelines.ts)
   createdAt: number
   detectedAt?: number
   savedAt?: number
@@ -303,7 +322,10 @@ export const emptyLayout = (): MapLayout => ({ views: {}, groups: [], members: {
 export interface ProjectSummary {
   id: string
   name: string
-  path: string // the first repo's folder
+  path: string // the workspace file
+  favorite?: boolean // starred on this device: shown in the sidebar first
+  missing?: boolean // its workspace file isn't there on this device
+  stats?: { nodes: number; repos: number; lines: number; savedAt?: number } // from this device's last read, else the file
 }
 
 // What Floodlight can tell about a folder before it becomes a project.
@@ -369,6 +391,7 @@ export interface WorkspaceRef {
   id: string
   name: string
   file: string
+  favorite?: boolean // starred on this device
 }
 
 // A mapping task handed to Claude: the prompt, and whether Claude Code was started with it.
@@ -447,12 +470,16 @@ export interface FloodlightApi {
   openDataFolder(): Promise<void>
 
   listProjects(): Promise<ProjectSummary[]>
+  // a saved flow as a JPEG (that part of the window), or a one-page PDF with its title, summary and steps
+  exportFlow(x: { format: 'jpeg' | 'pdf'; rect: { x: number; y: number; width: number; height: number }; title: string; summary?: string; steps: string[]; workspace?: string }): Promise<{ file: string } | { canceled: true } | { error: string }>
+  favoriteWorkspace(id: string, on: boolean): Promise<ProjectSummary[] | { error: string }> // star it (up to 5): it shows in the sidebar
   getProject(): Promise<ProjectConfig | null> // the active project
   setActiveProject(id: string): Promise<ProjectConfig | null>
   pickFolder(): Promise<FolderInfo | null>
   saveProject(config: ProjectConfig): Promise<{ ok: true; config: ProjectConfig } | { error: string }>
   saveProjectJson(json: string): Promise<{ ok: true; config: ProjectConfig } | { error: string }>
   deleteProject(id: string): Promise<void>
+  destroyWorkspace(id: string): Promise<{ ok: true; note?: string; error?: string } | { error: string }> // forget it on this device and delete its file
   openProjectFile(): Promise<void> // config.json in the default editor
   getLayout(): Promise<MapLayout> // the active project's map layout
   saveLayout(layout: MapLayout): Promise<void>
@@ -534,5 +561,6 @@ export const TECH_SERVICES: { group: string; items: string[] }[] = [
   { group: 'Cloudflare', items: ['Cloudflare', 'Cloudflare Workers'] },
   { group: 'AWS', items: ['AWS', 'AWS Lambda', 'DynamoDB', 'S3', 'SES', 'KMS', 'RDS', 'SQS', 'SNS'] },
   { group: 'Data', items: ['Postgres', 'Neon', 'Supabase', 'PlanetScale', 'Redis'] },
+  { group: 'Hosts', items: ['Vercel', 'Netlify', 'Fly.io', 'Render', 'Google Cloud'] },
   { group: 'Services', items: ['Clerk', 'Anthropic', 'OpenAI', 'AI SDK', 'Sanity', 'Stripe', 'Sentry'] }
 ]

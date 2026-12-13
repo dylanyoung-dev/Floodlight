@@ -35,18 +35,18 @@ function Ends({ dir }: { dir: Direction }): JSX.Element {
 
 const NODE =
   'box-border flex size-full cursor-pointer flex-col rounded-[9px] border border-[var(--c-2c2c2c)] bg-[var(--c-121212)] text-left text-foreground transition-[opacity,border-color,box-shadow] hover:border-[var(--c-4a4a4a)]'
-const HEAD = 'flex h-[58px] flex-none items-center gap-2.5 px-2.5'
+const HEAD = 'flex h-[76px] flex-none items-center gap-3 px-3.5'
 const TONE: Record<Status, string> = { good: 'text-lime', fair: 'text-[var(--c-a9c65a)]', poor: 'text-bad', none: 'text-muted-foreground' }
 
 // The extensions' rows under a node's header: what each says about it, in a line.
 function Slots({ rows }: { rows: Slot[] }): JSX.Element | null {
   if (!rows.length) return null
   return (
-    <div className="mx-2.5 flex flex-col border-t border-[var(--c-232323)] pt-[3px] pb-[2px]">
+    <div className="mx-3.5 flex flex-col border-t border-[var(--c-232323)] pt-[3px] pb-[2px]">
       {rows.map((r) => (
-        <div key={r.label} className="flex h-6 min-w-0 items-center gap-2 text-[11px]" title={r.title}>
-          <span className="w-11 flex-none text-[10px] font-medium tracking-[0.04em] text-muted-foreground uppercase">{r.label}</span>
-          {r.setup ? <CircleAlert className="size-3 flex-none text-warn" aria-hidden="true" /> : r.badge && <span className="flex flex-none">{r.badge}</span>}
+        <div key={r.label} className="flex h-[30px] min-w-0 items-center gap-2.5 text-[13px]" title={r.title}>
+          <span className="w-14 flex-none text-[11.5px] font-medium tracking-[0.04em] text-muted-foreground uppercase">{r.label}</span>
+          {r.setup ? <CircleAlert className="size-3.5 flex-none text-warn" aria-hidden="true" /> : r.badge && <span className="flex flex-none">{r.badge}</span>}
           <span className={cn('truncate', r.setup ? 'text-warn' : TONE[r.status])}>{r.text}</span>
         </div>
       ))}
@@ -54,13 +54,13 @@ function Slots({ rows }: { rows: Slot[] }): JSX.Element | null {
   )
 }
 const PICKED = 'border-lime shadow-[0_0_0_1px_var(--c-c8f250)] hover:border-lime'
-const ICON = 'grid size-[34px] flex-none place-items-center rounded-[7px] bg-[var(--c-1a1a1a)] text-[var(--c-d8d8d3)]'
+const ICON = 'grid size-[44px] flex-none place-items-center rounded-[9px] bg-[var(--c-1a1a1a)] text-[var(--c-d8d8d3)]'
 
 function Text({ name, sub, className }: { name: string; sub: string; className?: string }): JSX.Element {
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-      <b className={cn('truncate text-[12.5px] font-semibold', className)}>{name}</b>
-      <span className="truncate text-[11px] text-muted-foreground">{sub}</span>
+      <b className={cn('truncate text-[16px] font-semibold', className)}>{name}</b>
+      <span className="truncate text-[13px] text-muted-foreground">{sub}</span>
     </span>
   )
 }
@@ -76,7 +76,7 @@ export function ArchNode({ data }: NodeProps<ArchNodeT>): JSX.Element {
         <div className={cn(NODE, 'bg-[var(--c-111a10)]', ctx.selected === s.id && PICKED)} title={s.blurb}>
           <span className={HEAD}>
             <span className={ICON}>
-              <PipelineIcon kind={s.tech?.type} />
+              <PipelineIcon kind={s.tech?.type} size={30} />
             </span>
             <Text name={s.name} sub={s.blurb ?? ''} />
           </span>
@@ -89,7 +89,7 @@ export function ArchNode({ data }: NodeProps<ArchNodeT>): JSX.Element {
       <div className={cn(NODE, ctx.selected === s.id && PICKED)} title={kids ? 'Double-click to open its map' : undefined}>
         <span className={HEAD}>
           <span className={ICON}>
-            <MainIcon tech={s.tech} size={26} />
+            <MainIcon tech={s.tech} size={34} />
           </span>
           <Text name={s.name} sub={[s.tech?.type, kids ? 'opens ⤢' : undefined].filter(Boolean).join(' · ') || ' '} />
         </span>
@@ -124,7 +124,7 @@ export function ArchGroup({ data }: NodeProps<ArchGroupT>): JSX.Element {
       <Ends dir={ctx.dir} />
       <div className={cn(NODE, 'border-dashed border-[var(--c-4f6020)] bg-[var(--c-13170b)] hover:border-lime', ctx.selected === `group:${openKey}` && PICKED)} title={members.map((m) => m.name).join(', ')}>
         <span className={HEAD}>
-          <span className={ICON}>{workflows ? <PipelineIcon kind={key} /> : <MainIcon tech={tech} size={26} />}</span>
+          <span className={ICON}>{workflows ? <PipelineIcon kind={key} size={30} /> : <MainIcon tech={tech} size={34} />}</span>
           <Text name={key} sub={`${members.length} ${workflows ? 'workflows' : 'nodes'}`} className="text-lime" />
           <button
             type="button"

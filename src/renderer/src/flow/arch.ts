@@ -18,9 +18,9 @@ interface Link {
   label?: string
 }
 
-export const NODE_W = 220
-export const NODE_H = 60 // the header: icon, name and type
-export const SLOT_H = 24 // a row under the header for each extension (tests, later cost…)
+export const NODE_W = 288
+export const NODE_H = 78 // the header: icon, name and type
+export const SLOT_H = 30 // a row under the header for each extension (tests, later cost…)
 // A node with n extension rows under its header.
 export const nodeHeight = (slots: number): number => NODE_H + (slots ? slots * SLOT_H + 6 : 0)
 const HEAD = 34 // a box's header

@@ -4,7 +4,7 @@
 //
 //   relational   tables, columns, keys, foreign keys, indexes             → an ERD
 //   document     collections (or key-value tables) with their keys,
-//                attributes and secondary indexes                          → key cards
+//                attributes and secondary indexes                          → tables and their shared keys
 //
 // More kinds (event topics, object stores…) can join later without changing these.
 

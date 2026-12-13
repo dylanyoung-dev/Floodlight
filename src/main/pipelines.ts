@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { load } from 'js-yaml'
-import type { Pipeline, PipelineJob, ProjectConfig, SectionConfig } from '../shared/types'
+import type { Pipeline, PipelineJob, PipelineNote, ProjectConfig, SectionConfig } from '../shared/types'
 
 // The project's CI/CD: its GitHub Actions workflows, each matched to the nodes it touches.
 
@@ -131,5 +131,44 @@ export function readPipelines(project: ProjectConfig): Pipeline[] {
       p.deploys = [...new Set([...p.deploys, ...callee.deploys])]
       if (p.deploys.some((d) => !d.endsWith('preview'))) p.kind = 'deploy'
     }
+  return out
+}
+
+// What's been said about the CI/CD (ProjectConfig.pipelines) laid over what the workflow files show: a
+// note on a workflow adds its deployments and environments, and its nodes replace the ones its filters
+// matched; a note no workflow has is a pipeline of its own (a host's git integration, with no file).
+export function withNotes(found: Pipeline[], project: Pick<ProjectConfig, 'pipelines' | 'deployments' | 'repos'>): Pipeline[] {
+  const notes = new Map((project.pipelines ?? []).map((n) => [n.id, n]))
+  const host = (ids?: string[]): string[] => [...new Set((ids ?? []).flatMap((id) => project.deployments?.find((d) => d.id === id)?.host ?? []))]
+  const said = (n: PipelineNote): Partial<Pipeline> => ({
+    ...(n.deployments?.length ? { deployments: n.deployments } : {}),
+    ...(n.environments?.length ? { environments: n.environments } : {}),
+    ...(n.notes ? { notes: n.notes } : {})
+  })
+  const out = found.map((p): Pipeline => {
+    const n = notes.get(p.id)
+    if (!n) return p
+    const deploys = [...new Set([...p.deploys, ...host(n.deployments)])]
+    return { ...p, ...said(n), deploys, ...(n.nodes ? { touches: n.nodes, everything: false } : {}), ...(n.deployments?.length ? { kind: 'deploy' as const } : {}) }
+  })
+  const known = new Set(found.map((p) => p.id))
+  for (const n of project.pipelines ?? []) {
+    if (known.has(n.id)) continue
+    out.push({
+      id: n.id,
+      repo: n.repo ?? project.repos[0]?.id ?? '',
+      file: '',
+      name: n.name ?? n.id,
+      triggers: n.trigger ? [n.trigger] : [],
+      paths: [],
+      jobs: [],
+      deploys: host(n.deployments),
+      touches: n.nodes ?? [],
+      everything: false,
+      kind: n.deployments?.length ? 'deploy' : n.trigger ? 'checks' : 'manual',
+      ...said(n),
+      stated: true
+    })
+  }
   return out
 }

@@ -4,7 +4,7 @@ import type { ErrorsNode } from '../shared/extensions'
 import { environmentsOf } from '../shared/environments'
 import { activate, deactivate, EXTENSIONS, type ExtensionId } from '../shared/extensions'
 import { enabledExtensions } from './extensions'
-import type { Kind, KindRule, Edge, LinkKind, LinkTiming, Audience, MapLayout, NodeCategory, NodeRole, ProjectConfig, SectionConfig, Snapshot, Surface, Tech } from '../shared/types'
+import type { Pipeline, PipelineNote, Kind, KindRule, Edge, LinkKind, LinkTiming, Audience, MapLayout, NodeCategory, NodeRole, ProjectConfig, SectionConfig, Snapshot, Surface, Tech } from '../shared/types'
 import { KINDS, LINK_KINDS, timingOf, LAYERS, TECH_SERVICES, TECH_TYPES, categoryOf, total } from '../shared/types'
 import { BUILTIN_GROUPS, builtinGroupOf, targetOf } from '../shared/map'
 import { parseRoutes } from '../shared/openapi'
@@ -32,6 +32,7 @@ export interface MapOps {
   connected?(id: string): boolean // a plugin's service is connected on this device
   screenshot?(node: string): Promise<unknown> // a web app's pages, now, in the picked environment
   environment?(): string // the environment picked on this device (its id)
+  pipelines?(): Pipeline[] // the CI/CD: workflow files with what's been said about them (main/pipelines.ts)
 }
 
 type Args = Record<string, unknown>
@@ -68,11 +69,13 @@ const TECH_PROPS = {
   }
 }
 
+const NODE_FIELDS = ['config', 'links', 'tests', 'coverage', 'deployments', 'schema', 'inside', 'pages', 'screenshots', 'errors'] as const
+
 export const MAP_TOOLS = [
   {
     name: 'get_map',
     description:
-      "The active project's architectural map: every group (Floodlight's, from the nodes' layers, and the ones added by hand) with the nodes in it, and each node's id, name, type, stack, layer, test counts and share of files with a test. Start here.",
+      "The active project's architectural map: every group (Floodlight's, from the nodes' layers, and the ones added by hand) with the nodes in it, and each node's id, name, type, stack, layer, deployments, test counts and share of files with a test; every line with its details; the environments and deployments (host, base address per environment, nodes); where it was read from (commit, when); and the nodes not on the map. Start here. Change environments with set_environment_stack, deployments with set_deployment, a node's or line's environments with set_environments.",
     inputSchema: { type: 'object', properties: {} }
   },
   {
@@ -82,8 +85,15 @@ export const MAP_TOOLS = [
   },
   {
     name: 'get_node',
-    description: 'One node in full: its configuration (folders, imports, type, stack), its group, tests by kind, the files without a test, and its lines in and out.',
-    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
+    description: 'One node in full: its configuration (folders, imports, type, stack), its group, tests by kind, the files without a test, its lines in and out with their details, its deployments and address, and its pages and screenshots. fields limits it to what you need.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        fields: { type: 'array', items: { type: 'string', enum: [...NODE_FIELDS] }, description: 'Only these parts (its id, name, type and stack always come back): config (folders, imports, blurb, group), links, tests, coverage, deployments (and address), schema, inside, pages, screenshots, errors. Default: all.' }
+      },
+      required: ['id']
+    }
   },
   {
     name: 'create_node',
@@ -202,6 +212,33 @@ export const MAP_TOOLS = [
     }
   },
   {
+    name: 'get_pipelines',
+    description: "The CI/CD: each GitHub Actions workflow read from the repos (its triggers, jobs, what it deploys, the nodes it touches) and the pipelines added with set_pipeline, with the deployments and environments each ships to.",
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'set_pipeline',
+    description: "Say what a pipeline ships: which deployments (set_deployment) to which environments, and the nodes it touches. Give a workflow's id (get_pipelines) to add to what its file shows, or leave the id out to add one with no workflow file, like a host's git integration (Vercel deploying main to Production, previews on pull requests); that needs a name. Leave out what shouldn't change; null or [] clears a field.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: "A pipeline's id (get_pipelines): a workflow's, or one added here." },
+        name: { type: 'string' },
+        repo: { type: 'string', description: 'The repo it builds (get_settings); default the first.' },
+        trigger: { type: ['string', 'null'], description: 'When it runs, e.g. "Push → main", "Pull request".' },
+        deployments: { type: ['array', 'null'], items: { type: 'string' }, description: 'Deployment ids it ships.' },
+        environments: { type: ['array', 'null'], items: { type: 'string' }, description: 'Environment ids it ships to (get_map).' },
+        nodes: { type: ['array', 'null'], items: { type: 'string' }, description: "The nodes it touches; replaces what a workflow's filters matched." },
+        notes: { type: ['string', 'null'] }
+      }
+    }
+  },
+  {
+    name: 'remove_pipeline',
+    description: "Remove a pipeline added with set_pipeline, or what was said about a workflow (the workflow itself stays: it's read from its file).",
+    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
+  },
+  {
     name: 'remove_deployment',
     description: 'Remove a deployment; its nodes stay on the map, just no longer in it.',
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
@@ -315,7 +352,7 @@ export const MAP_TOOLS = [
   {
     name: 'set_node_schema',
     description: [
-      "Give a node (usually a database) its schema, which Floodlight draws as the node's own level: an ERD for a relational schema, key cards for a document or key-value one.",
+      "Give a node (usually a database) its schema, which Floodlight draws as the node's own level: an ERD for a relational schema, for a document or key-value one, its tables and the keys they share.",
       "Floodlight doesn't read schemas itself: read them from wherever they are (SQL migrations replayed in order, ORM models such as Prisma or Drizzle, Terraform, CloudFormation, DDL, a live database) and convert them to one of these shapes, in JSON:",
       'relational: { kind: "relational", source?, notes?, tables: [{ name, group?, description?, columns: [{ name, type?, pk?, nullable? (false = NOT NULL), unique?, default?, references?: { table, column?, onDelete? }, description? }], indexes?: [{ name?, columns: [..], unique? }] }] }',
       'document: { kind: "document", source?, notes?, collections: [{ name, group?, description?, partitionKey?: { name, type? }, sortKey?: { name, type? }, attributes?: [{ name, type?, description? }], indexes?: [{ name, partitionKey?, sortKey?, projection? }], ttl?, notes? }] }',
@@ -517,6 +554,7 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       ...(c.blurb ? { blurb: c.blurb } : {}),
       ...(c.role ? { role: c.role } : {}),
       ...(c.notIn?.length ? { notIn: c.notIn } : {}),
+      ...(c.deployments?.length ? { deployments: c.deployments } : {}),
       category: categoryOf(c),
       tests: s ? total(testsOf(s)) : 0,
       filesTestedPct: pct((s && coverageOf(s))),
@@ -590,12 +628,27 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
         .filter((g) => g.kind === 'yours' || g.nodes.length)
       const lines = (snap?.edges ?? []).map(linkOut)
       const off = project.sections.filter((c) => !c.enabled)
+      const parentOf = new Map<string, string>()
+      for (const [parent, kids] of Object.entries(snap?.children ?? {})) for (const k of kids) parentOf.set(k.id, parent)
+      const VIA = { remote: "the remote's branch", local: 'the local branch', folder: 'the folder on disk', none: 'no code on this device' }
       return {
         project: { id: project.id, name: project.name, commit: snap?.commit ?? null, branch: snap?.branch ?? null },
+        source: snap
+          ? {
+              commit: snap.sha ?? snap.commit ?? null,
+              branch: snap.branch ?? null,
+              readFrom: snap.via ? VIA[snap.via] : null,
+              readAt: new Date(snap.takenAt).toISOString(),
+              ...(snap.repoShas && Object.keys(snap.repoShas).length > 1 ? { repos: snap.repoShas } : {}),
+              note: 'rescan reads it again now.'
+            }
+          : null,
+        environments: environmentsOf(project.environments).map((e) => ({ id: e.id, name: e.name })),
+        deployments: (project.deployments ?? []).map((d) => ({ ...d, nodes: project.sections.filter((c) => deploymentsOf(c).includes(d.id)).map((c) => c.id) })),
         groups,
         nodes,
         lines,
-        offMap: { count: off.length, note: "Smaller sections inside nodes and ones turned off; they're not on the map." }
+        offMap: { count: off.length, note: "Smaller sections inside nodes (inside: the node they're in) and ones turned off. get_node or update_node { on_map: true } works on them.", nodes: off.map((c) => ({ id: c.id, name: c.name, ...(parentOf.has(c.id) ? { inside: parentOf.get(c.id) } : {}) })) }
       }
     }
     case 'get_node_types':
@@ -611,32 +664,44 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       const s = counted.get(c.id)
       const cov = s && coverageOf(s)
       const sch = ops.getSchema(c.id)
+      const asked = list(a.fields)
+      const bad = asked?.filter((f) => !(NODE_FIELDS as readonly string[]).includes(f))
+      if (bad?.length) throw new Error(`No field ${bad.join(', ')}. Fields: ${NODE_FIELDS.join(', ')}.`)
+      const want = (f: (typeof NODE_FIELDS)[number]): boolean => !asked?.length || asked.includes(f)
+      const { id, name, type, stack, ...rest } = node(c)
       return {
-        ...node(c),
-        ...(sch ? { schema: summaryOf(c.id, sch) } : {}),
-        onMap: c.enabled,
-        paths: c.paths ?? [],
-        imports: c.imports ?? [],
-        ...(c.note ? { foundBy: c.note } : {}),
-        testsByKind: s ? testsOf(s) : {},
-        testFilesByKind: (s ? testFilesOf(s) : {}),
-        coverage: cov ? { files: cov.files, tested: cov.tested, untestedSample: (cov.untested ?? []).slice(0, 20) } : null,
-        linesOut: (snap?.edges ?? []).filter((e) => e.from === c.id).map(linkOut),
-        linesIn: (snap?.edges ?? []).filter((e) => e.to === c.id).map(linkOut),
-        inside: (snap?.children?.[c.id] ?? []).map((k) => ({ id: k.id, name: k.name, tests: total(testsOf(k)) })),
-        ...(c.resources?.length ? { linkedTo: c.resources } : {}),
-        ...(c.urls ? { urls: c.urls } : {}),
-        ...(c.deployments?.length ? { deployments: c.deployments } : {}),
-        ...(c.urlPath ? { path: c.urlPath } : {}),
-        ...(() => {
-          const at = ops.environment?.() ?? environmentsOf(project.environments)[0].id
-          const ad = addressOf(project, c, at)
-          return ad ? { address: { environment: at, url: ad.url, from: ad.from === 'node' ? 'its own' : `deployment ${ad.deployment!.id}` } } : {}
-        })(),
-        ...(s?.ext?.pages ? { pages: s.ext.pages.pages.map((p) => ({ route: p.route, kind: p.kind, ...(p.example ? { example: p.example } : {}), ...(p.protected ? { signedIn: true } : {}), ...(p.methods ? { methods: p.methods } : {}), ...(p.file ? { file: p.file } : {}) })) } : {}),
-        ...(s?.ext?.screenshots ? { screenshots: s.ext.screenshots.shots.map((x) => ({ route: x.route, ...(x.error ? { error: x.error } : { taken: new Date(x.at).toISOString() }) })) } : {}),
-        ...(s?.ext?.errors ? { errors: errorsSummary(s.ext.errors) } : {}),
-        ...(s?.ext?.needs && Object.keys(s.ext.needs).length ? { needs: s.ext.needs } : {}) // what each extension still needs on it before it shows anything
+        id,
+        name,
+        type,
+        stack,
+        ...(want('config') ? { ...rest, onMap: c.enabled, paths: c.paths ?? [], imports: c.imports ?? [], ...(c.note ? { foundBy: c.note } : {}), ...(c.resources?.length ? { linkedTo: c.resources } : {}) } : {}),
+        ...(want('schema') && sch ? { schema: summaryOf(c.id, sch) } : {}),
+        ...(want('tests') ? { testsByKind: s ? testsOf(s) : {}, testFilesByKind: s ? testFilesOf(s) : {} } : {}),
+        ...(want('coverage') ? { coverage: cov ? { files: cov.files, tested: cov.tested, untestedSample: (cov.untested ?? []).slice(0, 20) } : null } : {}),
+        ...(want('links') ? { linesOut: (snap?.edges ?? []).filter((e) => e.from === c.id).map(linkOut), linesIn: (snap?.edges ?? []).filter((e) => e.to === c.id).map(linkOut) } : {}),
+        ...(want('inside') ? { inside: (snap?.children?.[c.id] ?? []).map((k) => ({ id: k.id, name: k.name, tests: total(testsOf(k)) })) } : {}),
+        ...(want('deployments')
+          ? {
+              ...(c.deployments?.length ? { deployments: c.deployments } : {}),
+              ...(c.urls ? { urls: c.urls } : {}),
+              ...(c.urlPath ? { path: c.urlPath } : {}),
+              ...(() => {
+                const at = ops.environment?.() ?? environmentsOf(project.environments)[0].id
+                const ad = addressOf(project, c, at)
+                return ad ? { address: { environment: at, url: ad.url, from: ad.from === 'node' ? 'its own' : `deployment ${ad.deployment!.id}` } } : {}
+              })(),
+              addresses: Object.fromEntries(
+                environmentsOf(project.environments).flatMap((e) => {
+                  const ad = addressOf(project, c, e.id)
+                  return ad ? [[e.id, { url: ad.url, from: ad.from === 'node' ? 'its own' : `deployment ${ad.deployment!.id}` }]] : []
+                })
+              )
+            }
+          : {}),
+        ...(want('pages') && s?.ext?.pages ? { pages: s.ext.pages.pages.map((p) => ({ route: p.route, kind: p.kind, ...(p.example ? { example: p.example } : {}), ...(p.protected ? { signedIn: true } : {}), ...(p.methods ? { methods: p.methods } : {}), ...(p.file ? { file: p.file } : {}) })) } : {}),
+        ...(want('screenshots') && s?.ext?.screenshots ? { screenshots: s.ext.screenshots.shots.map((x) => ({ route: x.route, ...(x.error ? { error: x.error } : { taken: new Date(x.at).toISOString() }) })) } : {}),
+        ...(want('errors') && s?.ext?.errors ? { errors: errorsSummary(s.ext.errors) } : {}),
+        ...(!asked?.length && s?.ext?.needs && Object.keys(s.ext.needs).length ? { needs: s.ext.needs } : {}) // what each extension still needs on it before it shows anything
       }
     }
     case 'create_node': {
@@ -797,6 +862,73 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
       const r = ops.saveProject({ ...project, deployments: was ? all.map((x) => (x.id === id ? d : x)) : [...all, d], sections })
       if ('error' in r) throw new Error(r.error)
       return { deployment: d, nodes: sections.filter((c) => deploymentsOf(c).includes(id)).map((c) => c.id) }
+    }
+    case 'get_pipelines': {
+      const all = ops.pipelines?.() ?? []
+      return {
+        pipelines: all.map((p) => ({
+          id: p.id,
+          name: p.name,
+          repo: p.repo,
+          ...(p.file ? { file: p.file } : { addedByHand: true }),
+          kind: p.kind,
+          triggers: p.triggers,
+          ...(p.paths.length ? { paths: p.paths } : {}),
+          deploys: p.deploys,
+          ...(p.deployments ? { deployments: p.deployments } : {}),
+          ...(p.environments ? { environments: p.environments } : {}),
+          touches: p.everything ? 'every change' : p.touches,
+          ...(p.jobs.length ? { jobs: p.jobs.map((j) => ({ id: j.id, ...(j.name !== j.id ? { name: j.name } : {}), ...(j.needs.length ? { needs: j.needs } : {}), ...(j.deploys.length ? { deploys: j.deploys } : {}), ...(j.calls ? { calls: j.calls } : {}) })) } : {}),
+          ...(p.notes ? { notes: p.notes } : {})
+        })),
+        ...(all.length ? {} : { note: "No workflows found: .github/workflows is read from each repo's clone on this device. Add pipelines with no file (a host's git integration) with set_pipeline." })
+      }
+    }
+    case 'set_pipeline': {
+      const notes = project.pipelines ?? []
+      const files = ops.pipelines?.().filter((p) => !p.stated) ?? []
+      let id = str(a.id)
+      const was = id ? notes.find((n) => n.id === id) : undefined
+      if (id && !was && !files.some((p) => p.id === id)) throw new Error(`No pipeline "${id}". Ids: ${[...files.map((p) => p.id), ...notes.map((n) => n.id)].join(', ') || 'none'}. Leave the id out to add one.`)
+      if (!id) {
+        if (!str(a.name)) throw new Error('A new pipeline needs a name.')
+        id = freeId(`wf:${slug(str(a.name))}`, new Set([...notes.map((n) => n.id), ...files.map((p) => p.id)]))
+      }
+      const envIds = new Set(environmentsOf(project.environments).map((e) => e.id))
+      const depIds = new Set((project.deployments ?? []).map((d) => d.id))
+      const field = (k: string): string[] | null | undefined => (has(a, k) ? (a[k] === null ? null : list(a[k])) : undefined)
+      const deployments = field('deployments')
+      const environments = field('environments')
+      const nodes = field('nodes')
+      deployments?.forEach((d) => { if (!depIds.has(d)) throw new Error(`No deployment "${d}". Deployments: ${[...depIds].join(', ') || 'none (set_deployment)'}.`) })
+      environments?.forEach((e) => { if (!envIds.has(e)) throw new Error(`No environment "${e}". Environments: ${[...envIds].join(', ')}.`) })
+      nodes?.forEach((n) => find(n))
+      const repo = str(a.repo)
+      if (repo && !project.repos.some((r) => r.id === repo)) throw new Error(`No repo "${repo}".`)
+      const pick = <T,>(v: T | null | undefined, old: T | undefined): T | undefined => (v === undefined ? old : v === null || (Array.isArray(v) && !v.length) ? undefined : v)
+      const text = (k: string): string | null | undefined => (has(a, k) ? str(a[k]) || null : undefined)
+      const next: PipelineNote = {
+        id,
+        ...(files.some((p) => p.id === id) ? {} : { name: str(a.name) || was?.name || id }),
+        repo: repo || was?.repo,
+        trigger: pick(text('trigger'), was?.trigger),
+        deployments: pick(deployments, was?.deployments),
+        environments: pick(environments, was?.environments),
+        nodes: pick(nodes, was?.nodes),
+        notes: pick(text('notes'), was?.notes)
+      }
+      for (const k of Object.keys(next) as (keyof PipelineNote)[]) if (next[k] === undefined) delete next[k]
+      const r = ops.saveProject({ ...project, pipelines: was ? notes.map((n) => (n.id === id ? next : n)) : [...notes, next] })
+      if ('error' in r) throw new Error(r.error)
+      return { pipeline: next }
+    }
+    case 'remove_pipeline': {
+      const id = str(a.id)
+      const notes = project.pipelines ?? []
+      if (!notes.some((n) => n.id === id)) throw new Error(`Nothing was said about "${id}". Ones with notes: ${notes.map((n) => n.id).join(', ') || 'none'}.`)
+      const r = ops.saveProject({ ...project, pipelines: notes.filter((n) => n.id !== id) })
+      if ('error' in r) throw new Error(r.error)
+      return { removed: id }
     }
     case 'remove_deployment': {
       const id = str(a.id)

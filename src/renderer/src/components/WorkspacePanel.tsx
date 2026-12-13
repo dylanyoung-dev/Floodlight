@@ -30,10 +30,10 @@ function ModeToggle({ value, onChange }: { value: 'readonly' | 'watched'; onChan
   return (
     <ToggleGroup type="single" value={value} onValueChange={(v) => v && v !== value && onChange(v as 'readonly' | 'watched')}>
       <ToggleGroupItem value="readonly" title="Nothing is written to the repo; the map keeps a snapshot of what Claude read">
-        Read only
+        Single Snapshot
       </ToggleGroupItem>
       <ToggleGroupItem value="watched" title="The repo keeps its structure in a file, changed by pull request">
-        Watched
+        In Sync
       </ToggleGroupItem>
     </ToggleGroup>
   )
@@ -41,12 +41,13 @@ function ModeToggle({ value, onChange }: { value: 'readonly' | 'watched'; onChan
 
 // The open workspace: its file and versions, and its repos: how each is kept (read only or watched),
 // the branch it follows, where it's cloned on this device, and handing a repo to Claude to map.
-export default function WorkspacePanel(): JSX.Element {
+// part: the General tab (file and repos) or the Versions tab (the workspace's history).
+export default function WorkspacePanel({ part = 'general' }: { part?: 'general' | 'versions' }): JSX.Element {
   const [state, setState] = useState<WorkspaceState | null>(null)
   const [info, setInfo] = useState<WorkspaceInfoView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
-  const [handoff, setHandoff] = useState<(Handoff & { title: string }) | null>(null)
+  const [handoff, setHandoff] = useState<(Handoff & { title: string; start?: () => Promise<Handoff> }) | null>(null)
 
   const load = useCallback(async () => {
     const [s, i] = await Promise.all([window.floodlight.getWorkspaceState(), window.floodlight.getWorkspaceInfo()])
@@ -74,13 +75,15 @@ export default function WorkspacePanel(): JSX.Element {
     if (f) await run(window.floodlight.moveWorkspace(f))
   }
   const toClaude = async (title: string, task: 'onboard' | 'add_repository' | 'refresh', repo?: string): Promise<void> => {
-    const r = await window.floodlight.handoff(task, repo, true)
-    setHandoff({ ...r, title })
+    // Shows the prompt first; Claude Code starts only from the note's button.
+    const r = await window.floodlight.handoff(task, repo, false)
+    setHandoff({ ...r, error: undefined, title, start: () => window.floodlight.handoff(task, repo, true) })
   }
 
   if (!state || !info) return <div />
   const repos = info.repos
   const unmapped = repos.filter((r) => !r.mapped)
+  if (part === 'versions') return <Versions state={state} run={run} error={error} />
   return (
     <>
       <Section title="Workspace file" description="The map: its repos, the lines between them, groups, names and layout. Every device that opens this file shows the same map.">
@@ -110,7 +113,7 @@ export default function WorkspacePanel(): JSX.Element {
 
       <Section
         title="Repositories"
-        description="Each repo's structure comes from its code, mapped by Claude. Read only: nothing is written to the repo; the map keeps a snapshot. Watched: the repo keeps its structure in a file, changed by pull request."
+        description="Each repo's structure comes from its code, mapped by Claude. Single Snapshot: nothing is written to the repo; the map keeps a snapshot. In Sync: the repo keeps its structure in a file, changed by pull request."
         action={
           <>
             {repos.length > 1 && unmapped.length > 0 && (
@@ -151,7 +154,15 @@ export default function WorkspacePanel(): JSX.Element {
       />
 
       {error && <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div>}
+    </>
+  )
+}
 
+// Each save of the workspace file, newest first, to put an older one back.
+function Versions({ state, run, error }: { state: WorkspaceState; run: <T>(p: Promise<T>) => Promise<T | null>; error: string | null }): JSX.Element {
+  return (
+    <>
+      {error && <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div>}
       <Section title="Versions" description="Each save of the workspace file. Claude's changes save as one version per piece of work. Putting an older one back saves it as a new version; read only snapshots stay as they are.">
         <ol className="divide-y overflow-hidden rounded-lg border bg-card">
           {state.history.map((h) => (
@@ -312,7 +323,7 @@ function RepoCard({ repo: r, onChanged, onError, onRefresh }: { repo: RepoInfoVi
         {r.mode === 'readonly' && (
           <Button variant="outline" size="sm" onClick={onRefresh} title="Claude maps it again from its branch's latest code">
             <Sparkles />
-            {r.mapped ? 'Refresh with Claude' : 'Map with Claude'}
+            {r.mapped ? 'Refresh with Claude Code' : 'Map with Claude Code'}
           </Button>
         )}
       </div>
@@ -347,6 +358,17 @@ function RepoCard({ repo: r, onChanged, onError, onRefresh }: { repo: RepoInfoVi
   )
 }
 
+// A repo's name from its URL: the last part, words in proper case, no hyphens ("billing-service.git" → "Billing Service").
+export function nameFromUrl(url: string): string {
+  const last = url.trim().replace(/[/\\]+$/, '').split(/[/\\:]/).pop() ?? ''
+  return last
+    .replace(/\.git$/i, '')
+    .split(/[-_.\s]+/)
+    .filter(Boolean)
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(' ')
+}
+
 function ConnectRepo({ open, onDone }: { open: boolean; onDone: (r: (Handoff & { repo: RepoInfoView }) | null) => void }): JSX.Element {
   const [url, setUrl] = useState('')
   const [name, setName] = useState('')
@@ -357,11 +379,13 @@ function ConnectRepo({ open, onDone }: { open: boolean; onDone: (r: (Handoff & {
   const [launch, setLaunch] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [named, setNamed] = useState(false) // the name was typed, so the URL no longer fills it
   useEffect(() => {
     if (!open) return
     setUrl('')
     setName('')
-    setBranch('')
+    setNamed(false)
+    setBranch('main')
     setMode('readonly')
     setClone('')
     setWhere('clone')
@@ -372,9 +396,10 @@ function ConnectRepo({ open, onDone }: { open: boolean; onDone: (r: (Handoff & {
     if (!f) return
     setClone(f.path)
     setWhere('have')
-    if (!url && f.git.remote) setUrl(f.git.remote)
-    if (!branch && f.git.branch) setBranch(f.git.branch)
-    if (!name) setName(f.name)
+    const u = url || f.git.remote || ''
+    if (!url && u) setUrl(u)
+    if (f.git.branch && (!branch || branch === 'main')) setBranch(f.git.branch)
+    if (!named) setName(u ? nameFromUrl(u) : f.name)
   }
   const connect = async (): Promise<void> => {
     setBusy(true)
@@ -400,11 +425,17 @@ function ConnectRepo({ open, onDone }: { open: boolean; onDone: (r: (Handoff & {
           }}
         >
           <Field label="Repository URL">
-            <Input className="font-mono text-xs" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/org/repo" autoFocus />
+            <Input
+              className="font-mono text-xs"
+              value={url}
+              onChange={(e) => (setUrl(e.target.value), !named && setName(nameFromUrl(e.target.value)))}
+              placeholder="https://github.com/org/repo"
+              autoFocus
+            />
           </Field>
           <div className="grid grid-cols-[1fr_180px] gap-3">
             <Field label="Name">
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="from the URL" />
+              <Input value={name} onChange={(e) => (setName(e.target.value), setNamed(e.target.value.trim() !== ''))} placeholder="from the URL" />
             </Field>
             <Field label="Branch">
               <Input className="font-mono text-xs" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="default branch" />
@@ -475,8 +506,18 @@ function ConnectRepo({ open, onDone }: { open: boolean; onDone: (r: (Handoff & {
   )
 }
 
-function HandoffNote({ handoff, onClose }: { handoff: Handoff & { title: string }; onClose: () => void }): JSX.Element {
+function HandoffNote({ handoff: given, onClose }: { handoff: Handoff & { title: string; start?: () => Promise<Handoff> }; onClose: () => void }): JSX.Element {
   const [copied, setCopied] = useState(false)
+  const [started, setStarted] = useState<Handoff | null>(null)
+  const [starting, setStarting] = useState(false)
+  useEffect(() => setStarted(null), [given])
+  const handoff = { ...given, ...(started ? { launched: started.launched, error: started.error } : {}) }
+  const start = async (): Promise<void> => {
+    if (!given.start) return
+    setStarting(true)
+    setStarted(await given.start())
+    setStarting(false)
+  }
   return (
     <Card className="gap-3 border-lime-dim/50 bg-lime-bg/40 px-4 py-3.5">
       <div className="flex items-center gap-2">
@@ -486,7 +527,7 @@ function HandoffNote({ handoff, onClose }: { handoff: Handoff & { title: string 
       <Note>
         {handoff.launched
           ? 'Claude Code started in a new terminal with this prompt. The map updates as it works.'
-          : `${handoff.error ? `${handoff.error} ` : ''}Paste this into Claude (Claude Code or Claude Desktop, with Floodlight added): the map updates as it works.`}
+          : `${handoff.error ? `${handoff.error} ` : ''}Paste this into Claude (Claude Code or Claude Desktop, with Floodlight added)${given.start ? ', or start Claude Code with it' : ''}: the map updates as it works.`}
       </Note>
       <pre className="overflow-x-auto rounded-md border bg-[var(--c-0c0c0c)] p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-text-2">{handoff.prompt}</pre>
       <div className="flex gap-2">
@@ -494,6 +535,12 @@ function HandoffNote({ handoff, onClose }: { handoff: Handoff & { title: string 
           {copied ? <Check /> : <Copy />}
           {copied ? 'Copied' : 'Copy prompt'}
         </Button>
+        {given.start && !handoff.launched && (
+          <Button size="sm" onClick={() => void start()} disabled={starting}>
+            <Sparkles />
+            {starting ? 'Starting…' : 'Open in Claude Code'}
+          </Button>
+        )}
         <Button variant="ghost" size="sm" onClick={onClose}>
           Close
         </Button>

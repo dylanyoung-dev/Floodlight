@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { globBase, summarize, touchesPath } from './pipelines'
+import { globBase, summarize, touchesPath, withNotes } from './pipelines'
 
 const sections = [
   { id: 'edge', paths: ['apps/edge'] },
@@ -80,5 +80,15 @@ jobs:
   })
   it('leaves out a file that is not YAML', () => {
     expect(summarize('main', 'bad.yml', 'on: [', sections, 'main')).toBeNull()
+  })
+})
+
+describe('what was said about the CI/CD', () => {
+  const wf = { id: 'wf:main:ci.yml', repo: 'main', file: 'ci.yml', name: 'CI', triggers: [], paths: [], jobs: [], deploys: [], touches: ['a'], everything: false, kind: 'checks' as const }
+  const project = { repos: [{ id: 'main', name: 'r', path: '', git: {} }], deployments: [{ id: 'app', name: 'App', host: 'Vercel' }], pipelines: [{ id: 'wf:main:ci.yml', deployments: ['app'], environments: ['uat'], nodes: ['b'] }, { id: 'wf:vercel', name: 'Vercel', trigger: 'Push → main', deployments: ['app'], environments: ['default'] }] }
+  it('adds to a workflow, and adds a pipeline with no file', () => {
+    const [ci, vercel] = withNotes([wf], project)
+    expect(ci).toMatchObject({ kind: 'deploy', deploys: ['Vercel'], deployments: ['app'], environments: ['uat'], touches: ['b'] })
+    expect(vercel).toMatchObject({ id: 'wf:vercel', name: 'Vercel', file: '', triggers: ['Push → main'], deploys: ['Vercel'], kind: 'deploy', stated: true })
   })
 })

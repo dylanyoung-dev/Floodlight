@@ -7,7 +7,8 @@ import { NODE_H, NODE_W, place, type ArchItem, type ArchLine, type Direction, ty
 import { archNodeTypes, type ArchCtx } from '../flow/archNodes'
 import { edgeTypes, type FlowEdgeT } from '../flow/nodes'
 import { Star } from './FlowsPage'
-import { ArrowDown, ArrowLeft, ArrowRight, ChevronRight, Maximize, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ChevronDown, ChevronRight, FileImage, FileText, Maximize, Share2, Sparkles, Trash2 } from 'lucide-react'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { BarIcon, BarSep, Canvas, KeyLine, LevelBar, MapBar, MapControls, MapTool, Waiting } from '../flow/chrome'
@@ -110,6 +111,43 @@ function Inner({ flow: f, snapshot, project, onClose, onDeleted, onFavorite, onS
     void rf.fitBounds({ x, y, width: w, height: h }, { padding: 0.02, duration: 350 })
   }
   const fitAll = (): void => void (laid && fitTo(laid.items, laid.lines))
+
+  // Share it: the whole flow, fitted to the canvas without the map's toolbars, as a JPEG or a PDF.
+  const [exporting, setExporting] = useState<'jpeg' | 'pdf' | null>(null)
+  const [exported, setExported] = useState<string | null>(null)
+  const share = async (format: 'jpeg' | 'pdf'): Promise<void> => {
+    const el = document.querySelector<HTMLElement>('.saved-flow')
+    if (!el || !laid) return
+    setExported(null)
+    go(null)
+    setExporting(format)
+    await new Promise((r) => setTimeout(r, 60)) // the lights come back on
+    await rf.fitView({ padding: 0.04, duration: 0 })
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 120))))
+    // Just the diagram: the toolbars hidden while it's taken, and cropped to its nodes, lines and labels.
+    const panels = [...el.querySelectorAll<HTMLElement>('.react-flow__panel')]
+    for (const p of panels) p.style.visibility = 'hidden'
+    const c = el.getBoundingClientRect()
+    const parts = [...el.querySelectorAll<Element>('.react-flow__node, .react-flow__edge path, .react-flow__edgelabel-renderer > *')].map((n) => n.getBoundingClientRect()).filter((b) => b.width || b.height)
+    const pad = 28
+    const x0 = Math.max(c.left, Math.min(...parts.map((b) => b.left)) - pad)
+    const y0 = Math.max(c.top, Math.min(...parts.map((b) => b.top)) - pad)
+    const x1 = Math.min(c.right, Math.max(...parts.map((b) => b.right)) + pad)
+    const y1 = Math.min(c.bottom, Math.max(...parts.map((b) => b.bottom)) + pad)
+    const r = await window.floodlight.exportFlow({
+      format,
+      rect: parts.length ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : { x: c.x, y: c.y, width: c.width, height: c.height },
+      title: f.title,
+      summary: f.summary,
+      steps: f.steps.map((s) => `${nameOf(s.from)} → ${nameOf(s.to)}: ${s.label}`),
+      workspace: project.name
+    })
+    for (const p of panels) p.style.visibility = ''
+    setExporting(null)
+    fitAll()
+    if ('file' in r) setExported(r.file)
+    else if ('error' in r) setExported(`Not saved: ${r.error}`)
+  }
   const fitStep = (i: number): void => {
     if (!laid) return
     const s = f.steps[i]
@@ -207,6 +245,31 @@ function Inner({ flow: f, snapshot, project, onClose, onDeleted, onFavorite, onS
         <span className="text-xs">
           {f.steps.length} steps across {surfaces.length} nodes · updated {new Date(f.updatedAt).toLocaleString()}
         </span>
+        <span className="flex-1" />
+        {exported && (
+          <span className="max-w-[40ch] truncate text-xs" title={exported}>
+            {exported.startsWith('Not saved') ? exported : `Saved ${exported.split(/[\\/]/).pop()}`}
+          </span>
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" disabled={!laid || !!exporting}>
+              <Share2 />
+              {exporting ? 'Exporting…' : 'Export'}
+              <ChevronDown className="opacity-60" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => void share('jpeg')}>
+              <FileImage />
+              Image (JPEG)
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void share('pdf')}>
+              <FileText />
+              PDF, with the summary and steps
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </LevelBar>
       {f.draft && (
         <div className="flex items-center gap-2.5 border-b border-lime-dim/60 bg-lime-bg px-4 py-2 text-[13px]">

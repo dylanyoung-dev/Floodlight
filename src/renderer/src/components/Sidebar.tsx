@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from 'react'
 import type { ExtensionPage } from '../extensions/types'
-import { GitBranch, Layers, Map as MapIcon, Plus, Route, Settings, Settings2, TriangleAlert, Users, Workflow, type LucideProps } from 'lucide-react'
+import { GitBranch, LayoutList, Layers, Map as MapIcon, Plus, Route, Settings, Settings2, TriangleAlert, Users, Workflow, type LucideProps } from 'lucide-react'
 import type { ProjectSummary } from '../../../shared/types'
 import type { GroupBy } from '../flow/layout'
 import { cn } from '@/lib/utils'
@@ -13,7 +13,7 @@ export const MAP_VIEWS: { id: GroupBy; label: string; hint: string; icon: Compon
   { id: 'layer', label: 'Layers', hint: 'Arranged by hand, by layer', icon: Layers }
 ]
 
-export type View = 'map' | 'gaps' | 'project' | 'new-project' | 'settings' | `page:${string}` // page: an extension's own page
+export type View = 'map' | 'gaps' | 'project' | 'new-project' | 'workspaces' | 'settings' | `page:${string}` // page: an extension's own page
 
 interface Props {
   pages: ExtensionPage[] // the extensions' own pages (Tests…)
@@ -31,6 +31,19 @@ interface Props {
 
 // A colour per workspace, in order: lime, blue, amber, coral, violet.
 const DOTS = ['var(--c-c8f250)', 'var(--c-8ab4ff)', 'var(--c-f2b950)', 'var(--c-ff7a6b)', 'var(--c-b79cff)']
+export const workspaceDot = (i: number): string => DOTS[i % DOTS.length]
+
+// The sidebar lists five workspaces: the favorites, then the rest alphabetically, with the open one always
+// among them (in the fifth place when it isn't). Every workspace is on the Workspaces page.
+const SHOWN = 5
+const byName = (a: ProjectSummary, b: ProjectSummary): number => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+export function sidebarWorkspaces(projects: ProjectSummary[], activeId: string | null): ProjectSummary[] {
+  const favs = projects.filter((p) => p.favorite).sort(byName)
+  const shown = [...favs, ...projects.filter((p) => !p.favorite).sort(byName)].slice(0, SHOWN)
+  const active = projects.find((p) => p.id === activeId)
+  if (active && !shown.includes(active)) shown.splice(Math.min(shown.length, SHOWN - 1), 1, active)
+  return shown
+}
 
 // Below the wide breakpoint the sidebar folds to icons: labels hide (each item keeps its title for hover).
 const label = 'max-wide:hidden truncate'
@@ -111,7 +124,9 @@ export default function Sidebar({ view, onView, pages, projects, activeId, onSwi
 
       <div className={cn('px-2.5 pt-5 pb-1.5 text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase', label)}>Workspaces</div>
       <div className="hidden h-4 max-wide:block" />
-      {projects.map((p, i) => {
+      {sidebarWorkspaces(projects, activeId)
+        .map((p) => ({ p, i: projects.indexOf(p) }))
+        .map(({ p, i }) => {
         const active = p.id === activeId
         const configuring = active && view === 'project'
         return (
@@ -128,7 +143,7 @@ export default function Sidebar({ view, onView, pages, projects, activeId, onSwi
               onClick={() => (active ? onView('map') : onSwitch(p.id))}
               title={`${p.name}\n${p.path}`}
             >
-              <span className="fl-ws-dot size-2 shrink-0 rounded-[3px]" style={{ background: DOTS[i % DOTS.length] }} aria-hidden="true" />
+              <span className="fl-ws-dot size-2 shrink-0 rounded-[3px]" style={{ background: workspaceDot(i) }} aria-hidden="true" />
               <span className={label}>{p.name}</span>
             </button>
             <button
@@ -148,6 +163,9 @@ export default function Sidebar({ view, onView, pages, projects, activeId, onSwi
           </div>
         )
       })}
+      <NavItem quiet active={view === 'workspaces'} onClick={() => onView('workspaces')} title="Every workspace on this device: star up to five to keep them here" icon={LayoutList}>
+        All workspaces ({projects.length})
+      </NavItem>
       <NavItem quiet active={view === 'new-project'} onClick={() => onView('new-project')} title="New workspace, or open a workspace file" icon={Plus}>
         New workspace
       </NavItem>

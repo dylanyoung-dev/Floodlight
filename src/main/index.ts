@@ -1,16 +1,16 @@
 import { slug, type SavedFlow } from '../shared/flows'
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, shell } from 'electron'
 import { execFile, spawn } from 'child_process'
-import { readPipelines } from './pipelines'
+import { readPipelines, withNotes } from './pipelines'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { rm } from 'fs/promises'
 import { createHash } from 'crypto'
 import { dirname, isAbsolute, join } from 'path'
-import type { SentryProjectRef, SentryStatus, Drift, GitInfo, Kind, MapLayout, ProjectConfig, RepoRef, Settings, Snapshot, Surface, UpdateState, WatchState, WorkspaceRef, WorkspaceState } from '../shared/types'
+import type { Pipeline, SentryProjectRef, SentryStatus, Drift, GitInfo, Kind, MapLayout, ProjectConfig, ProjectSummary, RepoRef, Settings, Snapshot, Surface, UpdateState, WatchState, WorkspaceRef, WorkspaceState } from '../shared/types'
 import { emptyLayout } from '../shared/types'
 import { addressOf } from '../shared/deployments'
 import { summaryOf } from '../shared/schema'
-import { emptyBody, repoKey, STRUCTURE_FILE, type DeviceRepo, type Origin } from '../shared/workspace'
+import { emptyBody, repoKey, STRUCTURE_FILE, type DeviceRepo, type Origin, type WorkspaceFile } from '../shared/workspace'
 import { getSettings, oldRepoPath, saveSettings, setApiKey } from './settings'
 import { connect, connectionStatus, getConnection, setConnection } from './connections'
 import { ConnectPages } from './connectPage'
@@ -801,7 +801,31 @@ ipcMain.handle('settings:setApiKey', (_e, key: string | null) => {
   return getSettings()
 })
 
-ipcMain.handle('projects:list', () => getSettings().workspaces.map((w) => ({ id: w.id, name: w.name, path: w.file })))
+// The workspaces this device knows, with what's in each: from this device's last read, else from the file.
+function workspaceStats(w: WorkspaceRef): ProjectSummary['stats'] {
+  const snap = projects.latestSnapshot(w.id, READS)
+  let file: Partial<WorkspaceFile> = {}
+  try {
+    file = JSON.parse(readFileSync(w.file, 'utf8'))
+  } catch {
+    /* not on this device: counts from the last read only */
+  }
+  const repos = file.repos?.length ?? 0
+  if (snap) return { nodes: snap.surfaces.length, repos, lines: snap.edges.length, savedAt: file.savedAt }
+  const nodes = Object.values(file.snapshots ?? {}).reduce((n, s) => n + (s.nodes?.length ?? 0), 0) + (file.added?.nodes?.length ?? 0) - (file.removed?.nodes?.length ?? 0)
+  const lines = Object.values(file.snapshots ?? {}).reduce((n, s) => n + (s.lines?.length ?? 0), 0) + (file.links?.length ?? 0)
+  return { nodes: Math.max(0, nodes), repos, lines, savedAt: file.savedAt }
+}
+const workspaceList = (): ProjectSummary[] =>
+  getSettings().workspaces.map((w) => (existsSync(w.file) ? { id: w.id, name: w.name, path: w.file, ...(w.favorite ? { favorite: true } : {}), stats: workspaceStats(w) } : { id: w.id, name: w.name, path: w.file, ...(w.favorite ? { favorite: true } : {}), missing: true }))
+ipcMain.handle('projects:list', () => workspaceList())
+const MAX_FAVORITES = 5
+ipcMain.handle('workspace:favorite', (_e, id: string, on: boolean) => {
+  const ws = getSettings().workspaces
+  if (on && !ws.find((w) => w.id === id)?.favorite && ws.filter((w) => w.favorite).length >= MAX_FAVORITES) return { error: `Up to ${MAX_FAVORITES} favorites: unstar one first.` }
+  saveSettings({ workspaces: ws.map((w) => (w.id === id ? { ...w, favorite: on || undefined } : w)) })
+  return workspaceList()
+})
 ipcMain.handle('project:get', () => active())
 ipcMain.handle('project:setActive', (_e, id: string) => {
   if (!getSettings().workspaces.some((w) => w.id === id)) return null
@@ -831,11 +855,28 @@ ipcMain.handle('project:saveJson', (_e, json: string) => {
 ipcMain.handle('layout:get', () => ws?.body.layout ?? emptyLayout())
 ipcMain.handle('layout:save', (_e, layout: MapLayout) => ws?.setLayout(layout, 'app'))
 // Forgets a workspace on this device: its file stays where it is.
-ipcMain.handle('project:delete', (_e, id: string) => {
+// Delete: Floodlight forgets the workspace on this device; its file stays. Destroy: that, and the file
+// is deleted too (for everyone who opens it from there).
+function forgetWorkspace(id: string): WorkspaceRef | undefined {
   const s = getSettings()
+  const ref = s.workspaces.find((w) => w.id === id)
   saveSettings({ workspaces: s.workspaces.filter((w) => w.id !== id), ...(s.activeProject === id ? { activeProject: null } : {}) })
   if (s.activeProject === id) openActive()
   void check()
+  return ref
+}
+ipcMain.handle('project:delete', (_e, id: string) => void forgetWorkspace(id))
+ipcMain.handle('workspace:destroy', (_e, id: string) => {
+  const ref = forgetWorkspace(id)
+  if (!ref) return { error: 'Floodlight doesn’t know that workspace.' }
+  if (!existsSync(ref.file)) return { ok: true, note: 'Removed. Its file was already gone.' }
+  try {
+    rmSync(ref.file, { force: true, maxRetries: 3, retryDelay: 200 })
+    log.info(`workspace: destroyed ${ref.id} (${ref.name}), deleted ${ref.file}`)
+    return { ok: true }
+  } catch (err) {
+    return { ok: true, error: `Removed from Floodlight, but its file couldn't be deleted (${(err as Error).message}). It's at ${ref.file}.` }
+  }
 })
 ipcMain.handle('project:openFile', () => ws && shell.showItemInFolder(ws.file))
 ipcMain.handle('snapshot:get', () => currentSnapshot())
@@ -987,6 +1028,84 @@ ipcMain.handle('structure:dropPending', (_e, repo: string) => ws?.dropPending(re
 // The flow Claude showed on the fly (show_flow): kept only while the app runs, for its project.
 let draft: { project: string; flow: SavedFlow } | null = null
 const currentDraft = (): SavedFlow | null => (draft && draft.project === active()?.id ? draft.flow : null)
+// A saved flow, shared: the part of the window showing it (rect, in window coordinates) as a JPEG, or a
+// one-page PDF with its title, summary, that picture and its steps. Saved where the person picks.
+interface FlowExport {
+  format: 'jpeg' | 'pdf'
+  rect: { x: number; y: number; width: number; height: number }
+  title: string
+  summary?: string
+  steps: string[]
+  workspace?: string
+}
+const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+function flowPage(x: FlowExport, image: string): string {
+  const date = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+    @page { size: A4 landscape; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; color: #141414; }
+    header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; border-bottom: 2px solid #c8f250; padding-bottom: 6px; }
+    h1 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+    .meta { font-size: 10px; color: #666; white-space: nowrap; }
+    .summary { margin: 10px 0 0; font-size: 11.5px; line-height: 1.5; color: #333; }
+    figure { margin: 12px 0 0; border-radius: 10px; overflow: hidden; background: #0a0a0a; page-break-inside: avoid; }
+    figure img { display: block; width: 100%; max-height: 120mm; object-fit: contain; }
+    h2 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: #555; }
+    ol { margin: 0; padding-left: 18px; columns: 2; column-gap: 28px; font-size: 10.5px; line-height: 1.45; }
+    li { break-inside: avoid; margin-bottom: 3px; }
+    footer { margin-top: 10px; font-size: 9px; color: #888; }
+  </style></head><body>
+    <header><h1>${esc(x.title)}</h1><span class="meta">${x.workspace ? `${esc(x.workspace)} · ` : ''}${date}</span></header>
+    ${x.summary ? `<p class="summary">${esc(x.summary)}</p>` : ''}
+    <figure><img src="${image}"></figure>
+    ${x.steps.length ? `<h2>Steps</h2><ol>${x.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}
+    <footer>Made with Floodlight</footer>
+  </body></html>`
+}
+ipcMain.handle('flows:export', async (e, x: FlowExport) => {
+  const win = BrowserWindow.fromWebContents(e.sender)
+  const rect = { x: Math.round(x.rect.x), y: Math.round(x.rect.y), width: Math.round(x.rect.width), height: Math.round(x.rect.height) }
+  // Drawn again at 3x through Chromium's own screenshot (sharp at any size, whatever the screen); the
+  // window's pixels as they are when that isn't possible.
+  let image: Electron.NativeImage
+  try {
+    const dbg = e.sender.debugger
+    const had = dbg.isAttached()
+    if (!had) dbg.attach('1.3')
+    try {
+      const shot = (await dbg.sendCommand('Page.captureScreenshot', { format: 'png', clip: { ...rect, scale: 3 } })) as { data: string }
+      image = nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64'))
+    } finally {
+      if (!had) dbg.detach()
+    }
+  } catch (err) {
+    log.warn(`flows: sharp capture failed, using the window's pixels: ${(err as Error).message}`)
+    image = await e.sender.capturePage(rect)
+  }
+  if (image.isEmpty()) return { error: "Couldn't capture the flow." }
+  const ext = x.format === 'pdf' ? 'pdf' : 'jpg'
+  const name = `${x.title.replace(/[<>:"/\\|?*]+/g, ' ').trim() || 'Flow'}.${ext}`
+  // FLOODLIGHT_EXPORT_TO (tests only): save there without asking.
+  const pick = process.env.FLOODLIGHT_EXPORT_TO ? { canceled: false, filePath: join(process.env.FLOODLIGHT_EXPORT_TO, name) } : await dialog.showSaveDialog(win!, {
+    title: x.format === 'pdf' ? 'Save the flow as a PDF' : 'Save the flow as a JPEG',
+    defaultPath: join(app.getPath(x.format === 'pdf' ? 'documents' : 'pictures'), name),
+    filters: [x.format === 'pdf' ? { name: 'PDF', extensions: ['pdf'] } : { name: 'JPEG', extensions: ['jpg', 'jpeg'] }]
+  })
+  if (pick.canceled || !pick.filePath) return { canceled: true }
+  if (x.format === 'jpeg') writeFileSync(pick.filePath, image.toJPEG(92))
+  else {
+    const page = new BrowserWindow({ show: false, webPreferences: { offscreen: true, javascript: false } })
+    try {
+      await page.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(flowPage(x, image.toDataURL()))}`)
+      writeFileSync(pick.filePath, await page.webContents.printToPDF({ pageSize: 'A4', landscape: true, printBackground: true, preferCSSPageSize: true }))
+    } finally {
+      page.destroy()
+    }
+  }
+  if (!process.env.FLOODLIGHT_EXPORT_TO) shell.showItemInFolder(pick.filePath)
+  return { file: pick.filePath }
+})
 ipcMain.handle('flows:draft', () => currentDraft())
 ipcMain.handle('flows:discardDraft', () => {
   draft = null
@@ -1024,10 +1143,11 @@ ipcMain.handle('flows:delete', (_e, id: string) => {
   if (gone) send('flows', id)
   return gone
 })
-ipcMain.handle('pipelines:get', () => {
+const pipelines = (): Pipeline[] => {
   const p = active()
-  return p ? readPipelines({ ...p, repos: p.repos.filter((r) => r.available) }) : []
-})
+  return p ? withNotes(readPipelines({ ...p, repos: p.repos.filter((r) => r.available) }), p) : []
+}
+ipcMain.handle('pipelines:get', () => pipelines())
 ipcMain.handle('watch:check', () => check())
 ipcMain.handle('watch:state', () => watch)
 ipcMain.handle('update:state', () => updateState())
@@ -1048,6 +1168,18 @@ function applyMcp(): void {
       project: () => active(),
       snapshot: () => currentSnapshot().snapshot,
       screenshot: (node) => screenshotNode(node),
+      pipelines: () => pipelines(),
+      workspaces: () => workspaceList().map((w) => ({ id: w.id, name: w.name, ...(w.id === getSettings().activeProject ? { open: true } : {}), ...(w.missing ? { missing: true } : {}), ...(w.stats ? { nodes: w.stats.nodes, repos: w.stats.repos } : {}) })),
+      openWorkspace: (id) => {
+        if (!getSettings().workspaces.some((w) => w.id === id)) throw new Error(`No workspace "${id}".`)
+        saveSettings({ activeProject: id })
+        openActive()
+        if (openError) throw new Error(openError.error)
+        void check()
+        const p = active()
+        if (p) send('project', p)
+        return { id, name: p?.name ?? id }
+      },
       environment: () => env(),
       sentry: () => { const c = getConnection('sentry'); return c ? { connected: true, org: c.org } : { connected: false } },
       connected: (id) => connectionStatus(id).connected,

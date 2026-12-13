@@ -11,11 +11,13 @@ interface Props {
   pipeline: Pipeline
   repo?: RepoRef
   names: Map<string, string> // node id → name
+  deployments: Map<string, string> // deployment id → name
+  environments: Map<string, string> // environment id → name
   onPick: (id: string) => void // select a node it touches
 }
 
 // A CI/CD workflow, selected in the CI/CD view: when it runs, its jobs in order, what it ships, what it touches.
-export default function PipelinePanel({ pipeline: p, repo, names, onPick }: Props): JSX.Element {
+export default function PipelinePanel({ pipeline: p, repo, names, deployments, environments, onPick }: Props): JSX.Element {
   const web = webUrl(repo?.git.remote)
   const branch = repo?.git.branch
   const open = (url: string): void => void window.floodlight.openExternal(url)
@@ -39,8 +41,8 @@ export default function PipelinePanel({ pipeline: p, repo, names, onPick }: Prop
             </Chip>
           ))}
         </div>
-        <PaneSub className="font-mono">{p.file}</PaneSub>
-        {web && (
+        {p.file && <PaneSub className="font-mono">{p.file}</PaneSub>}
+        {web && p.file && (
           <div className="-ml-2 flex gap-1">
             <Button variant="ghost" size="sm" className="h-7 text-xs text-lime hover:text-lime" onClick={() => open(`${web}/blob/${branch ?? 'HEAD'}/${p.file}`)}>
               Open the file
@@ -69,7 +71,29 @@ export default function PipelinePanel({ pipeline: p, repo, names, onPick }: Prop
         </ul>
       </PaneBlock>
 
-      <PaneBlock title="Jobs">
+      {(p.deployments?.length || p.environments?.length) && (
+        <PaneBlock title="Ships">
+          <div className="flex flex-col gap-1.5 text-[13px]">
+            {p.deployments?.length ? <span>{p.deployments.map((d) => deployments.get(d) ?? d).join(', ')}</span> : null}
+            {p.environments?.length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {p.environments.map((e) => (
+                  <Chip key={e}>{environments.get(e) ?? e}</Chip>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </PaneBlock>
+      )}
+
+      {p.notes && (
+        <PaneBlock title="Notes">
+          <p className="text-[13px] leading-relaxed text-text-2">{p.notes}</p>
+        </PaneBlock>
+      )}
+
+      {p.jobs.length > 0 && (
+        <PaneBlock title="Jobs">
         <ol className="flex flex-col">
           {p.jobs.map((j, i) => (
             <li key={j.id} className="relative flex gap-3 pb-3 last:pb-0">
@@ -90,7 +114,8 @@ export default function PipelinePanel({ pipeline: p, repo, names, onPick }: Prop
             </li>
           ))}
         </ol>
-      </PaneBlock>
+        </PaneBlock>
+      )}
 
       <PaneBlock title="Touches" meta={p.everything ? 'every change' : touches.length}>
         {p.everything ? (

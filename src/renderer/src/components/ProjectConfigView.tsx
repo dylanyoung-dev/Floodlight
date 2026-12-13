@@ -5,6 +5,7 @@ import DeploymentsEditor from './DeploymentsEditor'
 import { useEffect, useMemo, useState } from 'react'
 import { ExternalLink, Minus, Plus, X } from 'lucide-react'
 import WorkspacePanel from './WorkspacePanel'
+import { DELETE_ASK, DESTROY_ASK } from './WorkspacesPage'
 import PageHeader from './PageHeader'
 import { Note, PageBody, Row, Rows, Section } from './page'
 import { Badge } from '@/components/ui/badge'
@@ -19,7 +20,7 @@ import TechPicker from './TechPicker'
 import { plural } from '../util'
 import type { SnapshotExtensions } from '../../../shared/extensions'
 
-type Tab = 'general' | 'sections' | 'kinds' | 'environments' | 'deployments' | 'extensions' | 'json'
+type Tab = 'general' | 'versions' | 'sections' | 'kinds' | 'environments' | 'deployments' | 'extensions' | 'json'
 
 interface Props {
   project: ProjectConfig
@@ -78,8 +79,15 @@ export default function ProjectConfigView({ project, onSaved, onDeleted, configu
   }
 
   const remove = async (): Promise<void> => {
-    if (!window.confirm(`Forget "${project.name}" on this device? Its workspace file isn't touched.`)) return
+    if (!window.confirm(DELETE_ASK(project.name))) return
     await window.floodlight.deleteProject(project.id)
+    onDeleted()
+  }
+  const destroy = async (): Promise<void> => {
+    const file = (await window.floodlight.getWorkspaceState())?.file ?? 'its workspace file'
+    if (!window.confirm(DESTROY_ASK(project.name, file))) return
+    const r = await window.floodlight.destroyWorkspace(project.id)
+    if ('error' in r && r.error) window.alert(r.error)
     onDeleted()
   }
 
@@ -102,6 +110,7 @@ export default function ProjectConfigView({ project, onSaved, onDeleted, configu
     ['environments', 'Environments'],
     ['deployments', `Deployments${draft.deployments?.length ? ` · ${draft.deployments.length}` : ''}`],
     ['extensions', 'Extensions'],
+    ['versions', 'Versions'],
     ['json', 'JSON']
   ]
 
@@ -139,15 +148,23 @@ export default function ProjectConfigView({ project, onSaved, onDeleted, configu
           {error && <pre className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 font-mono text-xs whitespace-pre-wrap text-destructive">{error}</pre>}
           {notice && !error && <div className="rounded-md border border-lime-dim/60 bg-lime-bg px-3 py-2 text-xs text-lime">{notice}</div>}
 
+          <TabsContent value="versions" className="flex flex-col gap-9">
+            <WorkspacePanel part="versions" />
+          </TabsContent>
           <TabsContent value="general" className="flex flex-col gap-9">
             <Section title="Workspace name">
               <Input className="max-w-md" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
             </Section>
             <WorkspacePanel />
             <Rows className="border-destructive/25">
-              <Row label="Forget this workspace on this device" hint="Its file stays where it is, and other devices keep it.">
-                <Button variant="destructive" size="sm" onClick={remove}>
-                  Forget workspace
+              <Row label="Delete this workspace" hint="Floodlight forgets it on this device. Its file stays where it is, and other devices keep it.">
+                <Button variant="outline" size="sm" onClick={remove}>
+                  Delete
+                </Button>
+              </Row>
+              <Row label="Destroy this workspace" hint="Floodlight forgets it and deletes its workspace file, for everyone who opens it from there. Can't be undone.">
+                <Button variant="destructive" size="sm" onClick={destroy}>
+                  Destroy
                 </Button>
               </Row>
             </Rows>

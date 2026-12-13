@@ -1,11 +1,12 @@
 import Musing from './Musing'
 import { useEffect, useMemo, useState } from 'react'
 import { Background, BackgroundVariant, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Edge as RFEdge, type Node, type NodeProps } from '@xyflow/react'
-import { ArrowLeft, ArrowUp, ChevronRight, Database, Maximize, Maximize2, Search } from 'lucide-react'
-import { SCHEMA_KINDS, groupId, schemaLevel, type Collection, type NodeSchema, type SchemaGroup, type Table } from '../../../shared/schema'
+import { ArrowLeft, ArrowUp, ChevronRight, Database, KeyRound, Maximize, Maximize2, Search, Table2 } from 'lucide-react'
+import { SCHEMA_KINDS, groupId, schemaLevel, type Collection, type KeyPart, type NodeSchema, type SchemaGroup, type Table } from '../../../shared/schema'
 import { GROUP_ROWS, HEAD_H, ROW_H, TABLE_W, layoutErd, type ErdItem, type ErdLine } from '../flow/erd'
 import { edgeTypes, type FlowEdgeT } from '../flow/nodes'
-import { BarKey, BarLink, BarSep, Canvas, LevelBar, MapBar, MapControls, MapTool, Waiting, toggleClass } from '../flow/chrome'
+import { ATTR_ROWS, KV_KEY_H, KV_KEY_W, KV_TABLE_W, keyId, layoutKv, roleLabel, type KvItem, type KvLine, type SharedKey } from '../flow/kv'
+import { BarKey, BarLink, BarSep, Canvas, KeyLine, LevelBar, MapBar, MapControls, MapTool, Waiting, toggleClass } from '../flow/chrome'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
@@ -18,7 +19,7 @@ interface Props {
 }
 
 // A node's own level: its schema, as Claude gave it (set_node_schema). A relational schema is an ERD;
-// a document or key-value one is a card per collection with its keys and indexes.
+// a document or key-value one is its tables and the keys they share.
 export default function SchemaView({ node, name, onClose }: Props): JSX.Element {
   const [schema, setSchema] = useState<NodeSchema | null | undefined>(undefined)
   useEffect(() => {
@@ -70,7 +71,9 @@ export default function SchemaView({ node, name, onClose }: Props): JSX.Element 
           <Erd tables={schema.tables} node={node} />
         </ReactFlowProvider>
       ) : (
-        <Collections collections={schema.collections} />
+        <ReactFlowProvider>
+          <KeyValueMap collections={schema.collections} node={node} />
+        </ReactFlowProvider>
       )}
     </div>
   )
@@ -501,91 +504,286 @@ function TablePanel({ table: t, tables, onPick }: { table: Table; tables: Table[
   )
 }
 
-// ---- document / key-value: a card per collection ----
+// ---- key-value / document: tables and the keys they share ----
 
-function Collections({ collections }: { collections: Collection[] }): JSX.Element {
-  const [q, setQ] = useState('')
-  const needle = q.trim().toLowerCase()
-  const sectioned = collections.some((c) => c.group)
-  const shown = needle ? collections.filter((c) => c.name.toLowerCase().includes(needle) || (c.attributes ?? []).some((a) => a.name.toLowerCase().includes(needle))) : collections
-  const key = (role: string, k?: { name: string; type?: string }): JSX.Element | null =>
-    k ? (
-      <span className="inline-flex items-center gap-1.5 text-xs">
-        <Flag kind={role === 'PK' ? 'pk' : 'fk'}>{role}</Flag>
-        <b className="font-mono font-semibold">{k.name}</b>
-        {k.type && <span className={TYPE}>{k.type}</span>}
+type KvTableNodeT = Node<{ table: Collection; selected: boolean; match: boolean }, 'kvTable'>
+const CAPTION = 'flex h-[18px] items-end px-2.5 pb-0.5 text-[9.5px] font-semibold tracking-[0.08em] text-muted-foreground uppercase'
+const KROW = 'grid grid-cols-[30px_1fr_auto] items-center gap-1.5 border-b border-[var(--c-181818)] px-2.5 text-[11.5px] last:border-b-0'
+function KvTableNode({ data }: NodeProps<KvTableNodeT>): JSX.Element {
+  const c = data.table
+  const attrs = c.attributes ?? []
+  const keyRow = (tag: 'PK' | 'SK', k: KeyPart): JSX.Element => (
+    <div className={KROW} style={{ height: ROW_H }}>
+      <Flag kind={tag === 'PK' ? 'pk' : 'fk'}>{tag}</Flag>
+      <span className="truncate font-mono font-semibold text-foreground">{k.name}</span>
+      <span className={TYPE}>{k.type}</span>
+    </div>
+  )
+  return (
+    <div className={cn(BOX, data.selected && 'border-lime', data.match && 'shadow-[0_0_0_2px_var(--c-8ab4ff)]')} style={{ width: KV_TABLE_W }}>
+      <Handle type="target" position={Position.Left} className={END} isConnectable={false} />
+      <div className={HEAD} style={{ height: 34 }}>
+        <b className="truncate text-lime">{c.name}</b>
+        <Table2 className="size-3.5 shrink-0 text-muted-foreground" />
+      </div>
+      {c.partitionKey ? keyRow('PK', c.partitionKey) : <div className={KROW} style={{ height: ROW_H }} />}
+      {c.sortKey && keyRow('SK', c.sortKey)}
+      {c.ttl && (
+        <div className={KROW} style={{ height: ROW_H }}>
+          <Flag kind="uq">TTL</Flag>
+          <span className="truncate font-mono text-text-2">{c.ttl}</span>
+          <span />
+        </div>
+      )}
+      {(c.indexes?.length ?? 0) > 0 && (
+        <>
+          <div className={CAPTION}>Indexes</div>
+          {c.indexes!.map((x) => (
+            <div key={x.name} className="grid grid-cols-[1fr_auto] items-center gap-2 border-b border-[var(--c-181818)] px-2.5 text-[11px]" style={{ height: ROW_H }}>
+              <span className="truncate font-mono text-text-2">{x.name}</span>
+              <span className="truncate font-mono text-[10.5px] text-muted-2">
+                {x.partitionKey?.name}
+                {x.sortKey ? ` / ${x.sortKey.name}` : ''}
+              </span>
+            </div>
+          ))}
+        </>
+      )}
+      {attrs.length > 0 && (
+        <>
+          <div className={CAPTION}>Attributes</div>
+          {attrs.slice(0, ATTR_ROWS).map((a) => (
+            <div key={a.name} className="grid grid-cols-[1fr_auto] items-center gap-2 border-b border-[var(--c-181818)] px-2.5 text-[11px]" style={{ height: ROW_H }}>
+              <span className="truncate font-mono text-text-2">{a.name}</span>
+              <span className={TYPE}>{a.type}</span>
+            </div>
+          ))}
+          {attrs.length > ATTR_ROWS && (
+            <div className="flex items-center px-2.5 text-[11px] text-muted-foreground" style={{ height: ROW_H }}>
+              + {attrs.length - ATTR_ROWS} more
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+type KvKeyNodeT = Node<{ shared: SharedKey; selected: boolean; match: boolean }, 'kvKey'>
+function KvKeyNode({ data }: NodeProps<KvKeyNodeT>): JSX.Element {
+  const k = data.shared
+  const tables = new Set(k.uses.map((u) => u.table)).size
+  return (
+    <div
+      className={cn(
+        'flex cursor-pointer items-center gap-2.5 rounded-full border border-lime-dim/70 bg-[var(--c-141a0a)] px-3.5 transition-[opacity,border-color] hover:border-lime',
+        data.selected && 'border-lime',
+        data.match && 'shadow-[0_0_0_2px_var(--c-8ab4ff)]'
+      )}
+      style={{ width: KV_KEY_W, height: KV_KEY_H }}
+    >
+      <Handle type="source" position={Position.Right} className={END} isConnectable={false} />
+      <KeyRound className="size-4 shrink-0 text-lime" />
+      <span className="flex min-w-0 flex-col">
+        <b className="truncate font-mono text-[12.5px] font-semibold">{k.name}</b>
+        <span className="text-[10.5px] text-muted-foreground">{tables} tables</span>
       </span>
+    </div>
+  )
+}
+const kvNodeTypes = { kvTable: KvTableNode, kvKey: KvKeyNode }
+
+function KeyValueMap({ collections, node }: { collections: Collection[]; node: string }): JSX.Element {
+  const flow = useReactFlow()
+  const [laid, setLaid] = useState<{ items: KvItem[]; lines: KvLine[]; keys: SharedKey[] } | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [hover, setHover] = useState<string | null>(null)
+  const [q, setQ] = useState('')
+  useEffect(() => {
+    let live = true
+    setSelected(null)
+    layoutKv(collections).then(
+      (r) => live && setLaid(r),
+      (err) => console.error('Floodlight: key-value layout failed', err)
+    )
+    return () => {
+      live = false
+    }
+  }, [collections])
+  const needle = q.trim().toLowerCase()
+  const matches = useMemo(
+    () =>
+      needle
+        ? [
+            ...collections.filter((c) => c.name.toLowerCase().includes(needle) || [c.partitionKey, c.sortKey, ...(c.attributes ?? [])].some((a) => a?.name.toLowerCase().includes(needle))).map((c) => c.name),
+            ...(laid?.keys ?? []).filter((k) => k.name.toLowerCase().includes(needle)).map((k) => keyId(k.name))
+          ]
+        : [],
+    [collections, laid, needle]
+  )
+  const focus = hover ?? selected
+  const near = useMemo(() => {
+    const n = new Set<string>()
+    if (!focus) return n
+    n.add(focus)
+    for (const l of laid?.lines ?? []) {
+      if (l.from === focus) n.add(l.to)
+      if (l.to === focus) n.add(l.from)
+    }
+    return n
+  }, [focus, laid])
+  const nodes: Node[] = useMemo(
+    () =>
+      (laid?.items ?? []).map((p): KvTableNodeT | KvKeyNodeT => {
+        const base = { id: p.id, position: { x: p.x, y: p.y }, width: p.w, height: p.h, draggable: false, selectable: false }
+        return p.key ? { ...base, type: 'kvKey', data: { shared: p.key, selected: p.id === selected, match: matches.includes(p.id) } } : { ...base, type: 'kvTable', data: { table: p.table!, selected: p.id === selected, match: matches.includes(p.id) } }
+      }),
+    [laid, selected, matches]
+  )
+  const edges: RFEdge[] = useMemo(
+    () =>
+      (laid?.lines ?? []).map((l): FlowEdgeT => {
+        const on = !!focus && (l.from === focus || l.to === focus)
+        const tone = l.use.role === 'PK' || l.use.role === 'SK' ? ('real' as const) : ('mocked' as const)
+        return { id: l.id, source: l.from, target: l.to, type: 'flow', zIndex: on ? 1 : 0, data: { tone, straight: true, points: l.points, quiet: !!focus && !on, endLabel: 'RIGHT', label: on ? [{ text: roleLabel(l.use), tone }] : undefined } }
+      }),
+    [laid, focus]
+  )
+  const dim = focus ? `.kv.lit .react-flow__node { opacity: 0.25; } .kv.lit .react-flow__node:is(${[...near].map((id) => `[data-id="${CSS.escape(id)}"]`).join(',')}) { opacity: 1; }` : ''
+  const pick = (id: string): void => {
+    setSelected(id)
+    void flow.fitView({ nodes: [{ id }], maxZoom: 1.1, duration: 300, padding: 0.4 })
+  }
+  const table = selected && !selected.startsWith('key:') ? collections.find((c) => c.name === selected) : undefined
+  const shared = selected?.startsWith('key:') ? laid?.keys.find((k) => keyId(k.name) === selected) : undefined
+  return (
+    <div className="flex min-h-0 flex-1">
+      <Canvas className={cn('kv flex-1', focus && 'lit')}>
+        {dim && <style>{dim}</style>}
+        {laid && (
+          <ReactFlow
+            key={`${node}:${collections.length}`}
+            fitView
+            fitViewOptions={FIT}
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={kvNodeTypes}
+            edgeTypes={edgeTypes}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            elementsSelectable={false}
+            zoomOnDoubleClick={false}
+            minZoom={0.05}
+            maxZoom={2}
+            proOptions={{ hideAttribution: true }}
+            onNodeClick={(_, n) => setSelected(n.id)}
+            onNodeMouseEnter={(_, n) => setHover(n.id)}
+            onNodeMouseLeave={(_, n) => setHover((h) => (h === n.id ? null : h))}
+            onPaneClick={() => setSelected(null)}
+          >
+            <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--c-222222)" />
+            <MapBar>
+              <SearchBox placeholder="Find a table, key or attribute" value={q} onChange={setQ} onEnter={() => matches[0] && pick(matches[0])} />
+              {needle && <span>{matches.length || 'No match'}</span>}
+              <BarSep />
+              <BarKey>
+                <Flag kind="pk">PK</Flag> partition
+              </BarKey>
+              <BarKey>
+                <Flag kind="fk">SK</Flag> sort
+              </BarKey>
+              <BarSep />
+              <KeyLine tone="real">table key</KeyLine>
+              <KeyLine tone="mocked">index or attribute</KeyLine>
+            </MapBar>
+            <MapControls
+              tools={
+                <MapTool onClick={() => void flow.fitView({ ...FIT, duration: 300 })} aria-label="Fit to screen" title="Fit to screen">
+                  <Maximize />
+                </MapTool>
+              }
+              help={{ title: 'Tables and their keys', items: ['On the left, the keys two or more tables share; a line to each table that uses one.', 'Hover or select a key or table to light up its lines.'] }}
+            />
+          </ReactFlow>
+        )}
+        {!laid && <Waiting />}
+      </Canvas>
+      {table && <KvTablePanel table={table} keys={laid?.keys ?? []} onPick={pick} />}
+      {shared && <KvKeyPanel shared={shared} onPick={pick} />}
+    </div>
+  )
+}
+
+function KvTablePanel({ table: c, keys, onPick }: { table: Collection; keys: SharedKey[]; onPick: (id: string) => void }): JSX.Element {
+  const mine = keys.filter((k) => k.uses.some((u) => u.table === c.name))
+  const line = (tag: string, k?: KeyPart): JSX.Element | null =>
+    k ? (
+      <div className="grid grid-cols-[34px_1fr_auto] items-baseline gap-1.5 border-b border-[var(--c-1a1a1a)] py-1.5 text-[12.5px] last:border-b-0">
+        <Flag kind={tag === 'PK' ? 'pk' : 'fk'}>{tag}</Flag>
+        <b className="truncate font-mono font-semibold">{k.name}</b>
+        <span className={TYPE}>{k.type}</span>
+      </div>
     ) : null
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 self-start rounded-lg border bg-[var(--c-161616)] px-2.5 py-1.5 text-xs text-muted-foreground">
-        <SearchBox placeholder="Find a collection or attribute" value={q} onChange={setQ} />
-        <span>
-          {shown.length} of {collections.length}
-        </span>
-        <BarSep />
-        <BarKey>
-          <Flag kind="pk">PK</Flag> partition key
-        </BarKey>
-        <BarKey>
-          <Flag kind="fk">SK</Flag> sort key
-        </BarKey>
-      </div>
-      {[...new Set(shown.map((c) => c.group ?? ''))]
-        .sort((x, y) => (x === '' ? 1 : y === '' ? -1 : x.localeCompare(y)))
-        .map((g) => (
-          <section key={g} className="flex flex-col gap-2">
-            {sectioned && <h3 className="mt-1.5 text-xs font-semibold text-muted-foreground">{g ? g.split('/').join(' › ') : 'Ungrouped'}</h3>}
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3">
-              {shown
-                .filter((c) => (c.group ?? '') === g)
-                .map((c) => (
-                  <article key={c.name} className="flex flex-col gap-2 rounded-xl border border-[var(--c-262626)] bg-[var(--c-111111)] px-3.5 py-3">
-                    <h3 className="font-mono text-[13px] font-semibold text-lime">{c.name}</h3>
-                    {c.description && <p className="text-[11.5px] leading-relaxed text-muted-foreground">{c.description}</p>}
-                    <div className="flex flex-wrap gap-1.5">
-                      {key('PK', c.partitionKey)}
-                      {key('SK', c.sortKey)}
-                    </div>
-                    {(c.attributes?.length ?? 0) > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {c.attributes!.map((a) => (
-                          <span key={a.name} className="inline-flex items-baseline gap-1.5 rounded-full border border-[var(--c-262626)] px-2 py-px text-[11.5px]" title={a.description}>
-                            <span className="font-mono">{a.name}</span>
-                            {a.type && <span className={TYPE}>{a.type}</span>}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {(c.indexes?.length ?? 0) > 0 && (
-                      <div className="flex flex-col gap-1 border-t border-[var(--c-1c1c1c)] pt-1.5">
-                        <span className="text-[11px] tracking-[0.06em] text-muted-foreground uppercase">Indexes</span>
-                        {c.indexes!.map((x) => (
-                          <div key={x.name} className="flex flex-wrap items-center gap-2 text-xs">
-                            <b className="font-mono font-semibold">{x.name}</b>
-                            {key('PK', x.partitionKey)}
-                            {key('SK', x.sortKey)}
-                            {x.projection && <span className="text-[11px] text-muted-foreground">{x.projection}</span>}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {(c.ttl || c.notes) && (
-                      <p className="text-[11px] text-muted-foreground">
-                        {c.ttl && (
-                          <>
-                            Expires by <span className="font-mono">{c.ttl}</span>
-                            {c.notes ? ' · ' : ''}
-                          </>
-                        )}
-                        {c.notes}
-                      </p>
-                    )}
-                  </article>
-                ))}
+    <Pane className="w-[380px] flex-none">
+      <PaneHead eyebrow="Selected · table" title={<PaneTitle className="font-mono text-xl">{c.name}</PaneTitle>}>
+        {c.description && <PaneSub>{c.description}</PaneSub>}
+      </PaneHead>
+      <PaneBlock title="Key">
+        <div className="flex flex-col">
+          {line('PK', c.partitionKey)}
+          {line('SK', c.sortKey)}
+          {c.ttl && (
+            <div className="grid grid-cols-[34px_1fr] items-baseline gap-1.5 py-1.5 text-[12.5px]">
+              <Flag kind="uq">TTL</Flag>
+              <span className="font-mono">{c.ttl}</span>
             </div>
-          </section>
-        ))}
-    </div>
+          )}
+        </div>
+      </PaneBlock>
+      {(c.indexes?.length ?? 0) > 0 && (
+        <PaneBlock title="Indexes" meta={c.indexes!.length}>
+          <ul className={CODE_LIST}>
+            {c.indexes!.map((x) => (
+              <li key={x.name}>
+                {x.name} ({[x.partitionKey?.name, x.sortKey?.name].filter(Boolean).join(', ')}){x.projection ? ` · ${x.projection}` : ''}
+              </li>
+            ))}
+          </ul>
+        </PaneBlock>
+      )}
+      {mine.length > 0 && (
+        <PaneBlock title="Shares keys with" meta={mine.length}>
+          <Touches items={mine.map((k) => ({ key: k.name, label: `${k.name} · ${[...new Set(k.uses.map((u) => u.table))].filter((t) => t !== c.name).join(', ')}`, onClick: () => onPick(keyId(k.name)) }))} />
+        </PaneBlock>
+      )}
+      {(c.attributes?.length ?? 0) > 0 && (
+        <PaneBlock title="Attributes" meta={c.attributes!.length}>
+          <ul className={CODE_LIST}>
+            {c.attributes!.map((a) => (
+              <li key={a.name} title={a.description}>
+                {a.name}
+                {a.type ? ` · ${a.type}` : ''}
+              </li>
+            ))}
+          </ul>
+        </PaneBlock>
+      )}
+      {c.notes && (
+        <PaneBlock title="Notes">
+          <p className="text-[12.5px] leading-relaxed text-text-2">{c.notes}</p>
+        </PaneBlock>
+      )}
+    </Pane>
+  )
+}
+
+function KvKeyPanel({ shared: k, onPick }: { shared: SharedKey; onPick: (id: string) => void }): JSX.Element {
+  return (
+    <Pane className="w-[380px] flex-none">
+      <PaneHead eyebrow="Selected · shared key" title={<PaneTitle className="font-mono text-xl">{k.name}</PaneTitle>} />
+      <PaneBlock title="Used by" meta={new Set(k.uses.map((u) => u.table)).size}>
+        <Touches items={k.uses.map((u, i) => ({ key: `${u.table}${i}`, label: `${u.table} · ${roleLabel(u)}`, onClick: () => onPick(u.table) }))} />
+      </PaneBlock>
+    </Pane>
   )
 }

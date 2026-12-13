@@ -1,4 +1,4 @@
-import type { Edge, KindRule, MapLayout, ProjectConfig, RepoRef, SectionConfig } from './types'
+import type { Edge, KindRule, MapLayout, PipelineNote, ProjectConfig, RepoRef, SectionConfig } from './types'
 import { emptyLayout } from './types'
 import type { NodeSchema } from './schema'
 import type { ExtensionId } from './extensions'
@@ -68,6 +68,7 @@ export interface WorkspaceBody {
   layout: MapLayout
   environments: Environment[]
   deployments?: Deployment[] // what's built and shipped as a unit; nodes name theirs
+  pipelines?: PipelineNote[] // what's said about the CI/CD beyond its workflow files
   extensions?: { off?: ExtensionId[]; on?: ExtensionId[] } // extensions turned off, or on, for everyone on the workspace
 }
 
@@ -92,7 +93,7 @@ export interface WorkspaceFile extends WorkspaceBody {
 }
 
 export const KEEP_VERSIONS = 50
-const BODY_KEYS: (keyof WorkspaceBody)[] = ['name', 'repos', 'snapshots', 'added', 'links', 'nodeEdits', 'lineEdits', 'removed', 'layout', 'environments', 'deployments', 'extensions']
+const BODY_KEYS: (keyof WorkspaceBody)[] = ['name', 'repos', 'snapshots', 'added', 'links', 'nodeEdits', 'lineEdits', 'removed', 'layout', 'environments', 'deployments', 'pipelines', 'extensions']
 // What a node's or line's workspace holds whoever changes it; anything else is structure.
 const NODE_WS_FIELDS = new Set(['name', 'blurb', 'group', 'enabled', 'resources', 'notIn', 'urls', 'deployments', 'urlPath']) // resources: links to outside services, not in the code
 const LINE_WS_FIELDS = new Set(['label', 'notIn']) // notIn: which environments it's left out of
@@ -205,6 +206,7 @@ export function compose(levels: Levels, meta: { id: string; createdAt?: number; 
     ...(body.extensions?.off?.length || body.extensions?.on?.length ? { extensions: extensionsOf(body.extensions) } : {}),
     environments: body.environments.map((e) => ({ ...e })),
     ...(body.deployments?.length ? { deployments: body.deployments.map((d) => ({ ...d, ...(d.urls ? { urls: { ...d.urls } } : {}) })) } : {}),
+    ...(body.pipelines?.length ? { pipelines: body.pipelines.map((x) => structuredClone(x)) } : {}),
     createdAt: meta.createdAt ?? 0,
     ...(meta.savedAt ? { savedAt: meta.savedAt } : {})
   }
@@ -280,6 +282,8 @@ export function route(levels: Levels, next: ProjectConfig, origin: Origin): Rout
   if (next.environments?.length) body.environments = next.environments.map((e) => ({ ...e }))
   if (next.deployments?.length) body.deployments = next.deployments.map((d) => clean({ ...d }) as Deployment)
   else delete body.deployments
+  if (next.pipelines?.length) body.pipelines = next.pipelines.map((x) => clean(structuredClone(x)) as PipelineNote)
+  else delete body.pipelines
   body.repos = next.repos.map((r) => {
     const was = levels.body.repos.find((x) => x.id === r.id)
     if (r.path) device[r.id] = { path: r.path }
@@ -405,6 +409,7 @@ const KEY_WORDS: Record<keyof WorkspaceBody, string> = {
   layout: 'the layout and groups',
   environments: 'environments',
   deployments: 'deployments',
+  pipelines: 'CI/CD',
   extensions: 'extensions'
 }
 

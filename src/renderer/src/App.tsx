@@ -22,6 +22,7 @@ import LinkPanel from './components/LinkPanel'
 import SchemaView from './components/SchemaView'
 import SavedFlowView from './components/SavedFlowView'
 import FlowsPage from './components/FlowsPage'
+import WorkspacesPage from './components/WorkspacesPage'
 import type { SavedFlow } from '../../shared/flows'
 import type { SchemaSummary } from '../../shared/schema'
 import { BUILTIN_GROUPS, builtinGroupOf } from '../../shared/map'
@@ -122,7 +123,7 @@ export default function App(): JSX.Element {
     hadRead.current = false
     setFocus(null)
     await reload()
-    setView((v) => then ?? (v === 'new-project' || v === 'project' ? 'map' : v))
+    setView((v) => then ?? (v === 'new-project' || v === 'project' || v === 'workspaces' ? 'map' : v))
   }
 
   // The environments, top of the stack first, and the one picked on this device: the map shows its nodes.
@@ -219,7 +220,7 @@ export default function App(): JSX.Element {
     return () => {
       live = false
     }
-  }, [snapshot, project?.id])
+  }, [snapshot, project?.id, project?.pipelines])
   const pipeline = selected?.startsWith('wf:') ? pipelines.find((p) => p.id === selected) : undefined
   // Links picked by clicking a line in the flow view (or "Details" in a node's Links): their pane opens
   // instead of a node's.
@@ -323,6 +324,23 @@ export default function App(): JSX.Element {
   let body: JSX.Element
   if (!loaded) body = <main className={MAIN} />
   else if (view === 'settings') body = <SettingsView settings={settings} onChange={setSettings} />
+  else if (view === 'workspaces')
+    // Shown even when the open workspace can't be (its file is missing): this is where you pick another.
+    body = (
+      <WorkspacesPage
+        projects={projects}
+        activeId={project?.id ?? null}
+        onOpen={(id) => (id === project?.id ? setView('map') : void switchProject(id, 'map'))}
+        onConfigure={(id) => (id === project?.id ? setView('project') : void switchProject(id, 'project'))}
+        onNew={() => setView('new-project')}
+        onRemoved={() => void reload()}
+        onFavorite={(id, on) =>
+          void window.floodlight.favoriteWorkspace(id, on).then((r) => {
+            if (Array.isArray(r)) setProjects(r)
+          })
+        }
+      />
+    )
   else if (!project || view === 'new-project')
     body = (
       <NewProject
@@ -450,7 +468,7 @@ export default function App(): JSX.Element {
               />
             )}
             {pipeline && project && (
-              <PipelinePanel pipeline={pipeline} repo={project.repos.find((r) => r.id === pipeline.repo)} names={new Map(snapshot.surfaces.map((x) => [x.id, x.name]))} onPick={setSelected} />
+              <PipelinePanel pipeline={pipeline} repo={project.repos.find((r) => r.id === pipeline.repo)} deployments={new Map((project.deployments ?? []).map((d) => [d.id, d.name]))} environments={new Map(environmentsOf(project.environments).map((e) => [e.id, e.name]))} names={new Map(snapshot.surfaces.map((x) => [x.id, x.name]))} onPick={setSelected} />
             )}
             {!surface && pickedDeployment && project && (
               <DeploymentPanel
@@ -543,7 +561,7 @@ export default function App(): JSX.Element {
     <div className="grid h-screen grid-cols-[232px_minmax(0,1fr)] max-wide:grid-cols-[64px_minmax(0,1fr)]">
       <Sidebar view={view} onView={setView} pages={pages} projects={projects} activeId={project?.id ?? null} onSwitch={switchProject} mapView={mapView} onMapView={(v) => (setMapView(v), setFlowOpen(null), setFlowsPage(false), setSchemaOpen(null))} flowsPage={flowsPage} flowCount={flows.length + (draft ? 1 : 0)} onFlowsPage={() => (setFlowsPage(true), setFlowOpen(null))} />
       {body}
-      <WorkspaceBanner onChanged={() => void reload()} />
+      {view !== 'workspaces' && <WorkspaceBanner onChanged={() => void reload()} />}
       <UpdateBanner />
     </div>
   )

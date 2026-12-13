@@ -44,6 +44,8 @@ export interface WorkspaceOps {
   readNow(): Promise<Snapshot | null> // reads (when anything changed) and waits for it
   saveChanges(note: string): { saved: number } | { conflict: true } | { unchanged: true }
   openPullRequest(repo: string, title?: string, body?: string): Promise<string>
+  workspaces?(): { id: string; name: string; open?: boolean; missing?: boolean; nodes?: number; repos?: number }[] // every workspace this device knows
+  openWorkspace?(id: string): { id: string; name: string } // makes it the open one, in the window too
 }
 
 type Args = Record<string, unknown>
@@ -56,6 +58,21 @@ export const WORKSPACE_TOOLS = [
     description:
       "How to map repos into Floodlight (the floodlight-mapping skill), with the workspace's current settings: its repos, their modes, and where each is cloned on this device. Read it before onboarding, adding a repository, refreshing a read only repo, or changing a watched repo's structure.",
     inputSchema: { type: 'object', properties: { task: { type: 'string', enum: ['onboard', 'add_repository', 'refresh', 'watched'], description: 'What you are about to do.' }, repo: { type: 'string', description: 'For add_repository or refresh: the repo (id or URL).' } } }
+  },
+  {
+    name: 'list_workspaces',
+    description: 'Every workspace this device knows: id, name, which one is open, and its size. The map tools work on the open one; open_workspace switches.',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'open_workspace',
+    description: 'Open another workspace (list_workspaces for the ids). The window switches to it too, and every map tool works on it from then on.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
+  },
+  {
+    name: 'rescan',
+    description: "Read the workspace's repos again now and wait for it: each repo at its branch's latest commit, or at its pinned commit when it's read from its URL (latest: true moves those to their branch's latest first). Answers the commit read and when, and the counts.",
+    inputSchema: { type: 'object', properties: { latest: { type: 'boolean', description: 'Move pinned repos to the latest commit on their branch first.' } } }
   },
   {
     name: 'get_settings',
@@ -302,6 +319,35 @@ export async function callWorkspaceTool(ops: WorkspaceOps & ConfigOps, name: str
       return guidance(info, str(a.task) || undefined, str(a.repo) || undefined)
     case 'get_settings':
       return info
+    case 'list_workspaces':
+      if (!ops.workspaces) throw new Error('Not available here.')
+      return { workspaces: ops.workspaces() }
+    case 'open_workspace': {
+      if (!ops.openWorkspace) throw new Error('Not available here.')
+      const id = str(a.id)
+      const known = ops.workspaces?.() ?? []
+      const w = known.find((x) => x.id === id) ?? known.find((x) => x.name.toLowerCase() === id.toLowerCase())
+      if (!w) throw new Error(`No workspace "${id}". Workspaces: ${known.map((x) => `${x.id} (${x.name})`).join(', ')}.`)
+      return { opened: ops.openWorkspace(w.id) }
+    }
+    case 'rescan': {
+      const p = ops.project()
+      if (!p) throw new Error('No workspace is open.')
+      const started = Date.now()
+      const moved: Record<string, string> = {}
+      if (a.latest === true) for (const r of p.repos.filter((x) => x.pin)) moved[r.id] = (await ops.pinLatest(r.id)).commit
+      const snap = await ops.readNow()
+      if (!snap) throw new Error("Nothing was read: no repo's code is on this device or reachable from its URL.")
+      return {
+        commit: snap.sha ?? snap.commit ?? null,
+        branch: snap.branch ?? null,
+        ...(snap.repoShas ? { repos: snap.repoShas } : {}),
+        readAt: new Date(snap.takenAt).toISOString(),
+        nodes: snap.surfaces.length,
+        ...(Object.keys(moved).length ? { movedToLatest: moved } : {}),
+        ...(snap.takenAt < started ? { unchanged: 'Nothing changed since that read (same commits, same structure), so it stands.' } : {})
+      }
+    }
     case 'create_workspace': {
       if (!str(a.name)) throw new Error('Give the workspace a name.')
       const url = str(a.repo_url)

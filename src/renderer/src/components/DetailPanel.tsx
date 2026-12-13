@@ -64,6 +64,10 @@ export default function DetailPanel({ surface: s, views, onResources, environmen
   const sub = [s.blurb, s.path].filter(Boolean).join(' ')
   const note = others.filter((o) => o.name !== s.name).slice(0, 3)
   const kindOf = SCHEMA_KINDS.find((k) => k.id === schema?.kind)
+  // A datastore's map is its schema: one "Open its map" opens it (unless it has parts of its own inside).
+  const schemaIsMap = !!schema && !!onOpenSchema && !inside?.length
+  const openMap = schemaIsMap ? onOpenSchema! : onOpen
+
   return (
     <Pane>
       <PaneHead
@@ -75,7 +79,7 @@ export default function DetailPanel({ surface: s, views, onResources, environmen
               items={[
                 onRename && { label: 'Rename', onClick: () => setRenaming(true) },
                 links && { label: 'Link to another node', onClick: () => setPicking(true) },
-                inside?.length ? { label: 'Open its map', onClick: onOpen } : undefined,
+                inside?.length || schemaIsMap ? { label: 'Open its map', onClick: openMap } : undefined,
                 onRemove && { label: deletes ? 'Delete section' : 'Remove from map', onClick: onRemove, danger: true, title: deletes ? undefined : 'Turn it back on in Project configuration → Sections' }
               ]}
             />
@@ -123,7 +127,7 @@ export default function DetailPanel({ surface: s, views, onResources, environmen
       )}
 
       {/* Its schema: its own level, drawn from what Claude read (set_node_schema). */}
-      {schema && onOpenSchema ? (
+      {schemaIsMap ? null : schema && onOpenSchema ? (
         <button
           type="button"
           className="group flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-lime-dim/70 bg-lime-bg/40 px-3.5 py-2.5 text-left outline-none transition-colors hover:border-lime focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -149,7 +153,7 @@ export default function DetailPanel({ surface: s, views, onResources, environmen
 
       {/* What you can do with it: open its own map, run its specs. */}
       <div className="grid grid-cols-[1fr_auto] gap-2">
-        <Button size="lg" onClick={onOpen} disabled={!inside?.length} title={inside?.length ? undefined : 'Nothing found inside this section'}>
+        <Button size="lg" onClick={openMap} disabled={!inside?.length && !schemaIsMap} title={inside?.length || schemaIsMap ? undefined : 'Nothing found inside this section'}>
           <Maximize2 />
           Open its map
         </Button>
