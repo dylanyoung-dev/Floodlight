@@ -1,4 +1,4 @@
-import { environmentsOf } from '../../../shared/environments'
+import { configuredEnvironments, environmentsOf } from '../../../shared/environments'
 import ExtensionsDirectory from './ExtensionsDirectory'
 import EnvironmentsEditor from './EnvironmentsEditor'
 import DeploymentsEditor from './DeploymentsEditor'
@@ -294,7 +294,7 @@ export default function ProjectConfigView({ project, onSaved, onDeleted, configu
 
           <TabsContent value="environments" className="flex flex-col gap-9">
             <EnvironmentsEditor
-              environments={environmentsOf(draft.environments)}
+              environments={configuredEnvironments(draft.environments)}
               leftOut={(id) => draft.sections.filter((c) => c.notIn?.includes(id)).length}
               onChange={(environments) =>
                 setDraft((d) => {

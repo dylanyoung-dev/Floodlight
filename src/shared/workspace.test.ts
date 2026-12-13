@@ -1,3 +1,4 @@
+import { DEFAULT_ENVIRONMENTS } from './environments'
 import { describe, expect, it } from 'vitest'
 import type { ProjectConfig, SectionConfig } from './types'
 import { bodyAt, compose, migrate, newWorkspace, nextVersion, repoKey, route, same, type Levels } from './workspace'
@@ -61,12 +62,12 @@ describe('workspace levels', () => {
   it('keeps the environments, and where each node and line runs, in the workspace', () => {
     const levels = levelsOf()
     const p = compose(levels, { id: 'p-1' }, device)
-    expect(p.environments?.map((e) => e.name)).toEqual(['Production', 'UAT', 'Dev'])
+    expect(p.environments).toEqual([]) // none until someone sets them
     const node = p.sections.find((c) => c.source === 'detected')!
     const line = p.edges[0]
     const next = route(levels, {
       ...p,
-      environments: [...p.environments!].reverse(),
+      environments: DEFAULT_ENVIRONMENTS.map((e) => ({ ...e })).reverse(),
       sections: p.sections.map((c) => (c.id === node.id ? { ...c, notIn: ['dev'], resources: [{ provider: 'sentry', kind: 'project', id: 'shop' }] } : c)),
       edges: p.edges.map((e) => (e === line ? { ...e, notIn: ['uat'] } : e))
     }, 'app')

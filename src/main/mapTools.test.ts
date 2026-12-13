@@ -1,3 +1,4 @@
+import { DEFAULT_ENVIRONMENTS } from '../shared/environments'
 import type { SavedFlow } from '../shared/flows'
 import type { NodeSchema } from '../shared/schema'
 import { describe, expect, it } from 'vitest'
@@ -20,6 +21,7 @@ function setup(): { ops: MapOps; state: { project: ProjectConfig; layout: MapLay
       ],
       kindRules: [],
       edges: [{ from: 'orch', to: 'pg' }],
+      environments: DEFAULT_ENVIRONMENTS.map((e) => ({ ...e })),
       createdAt: 0
     } as ProjectConfig,
     layout: emptyLayout(),
@@ -309,5 +311,15 @@ describe('what Claude asked to see and change', () => {
     expect(() => callMapTool(ops, 'set_pipeline', { id: wf.id, environments: ['prod'] })).toThrow(/No environment "prod"/)
     callMapTool(ops, 'remove_pipeline', { id: wf.id })
     expect(state.project.pipelines?.map((p) => p.id)).toEqual(['wf:vercel-production'])
+  })
+})
+
+describe('a workspace with no environments yet', () => {
+  it('has none until they are set, and the first one set keeps the data filed under default', () => {
+    const { ops, state } = setup()
+    state.project = { ...state.project, environments: [] }
+    expect((callMapTool(ops, 'get_map', {}) as { environments: unknown[] }).environments).toEqual([])
+    callMapTool(ops, 'set_environment_stack', { environments: [{ name: 'Production' }, { name: 'Dev' }] })
+    expect(state.project.environments?.map((e) => e.id)).toEqual(['default', 'dev'])
   })
 })

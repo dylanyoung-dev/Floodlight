@@ -10,18 +10,34 @@ export interface Environment {
   sentry?: string // its name in Sentry ("production"); its errors are read for that environment only
 }
 
-// A workspace's environments when it hasn't set any: Production on top, Dev at the bottom. The first keeps
-// the id 'default' that older workspaces' data is filed under.
+// The usual stack, for an older workspace's one "Default": Production on top, Dev at the bottom. The first
+// keeps the id 'default' that older workspaces' data is filed under.
 export const DEFAULT_ENVIRONMENTS: Environment[] = [
   { id: 'default', name: 'Production', sentry: 'production' },
   { id: 'uat', name: 'UAT', sentry: 'uat' },
   { id: 'dev', name: 'Dev', sentry: 'development' }
 ]
 
-// What older workspaces have: one "Default". It reads as the full stack, Default as Production.
+// The environments the workspace has set: none until someone configures them (a new workspace has none).
+// An older workspace's one "Default" reads as the usual stack, Default as Production.
+export function configuredEnvironments(list: Environment[] | undefined): Environment[] {
+  if (list?.length === 1 && list[0].id === 'default' && list[0].name === 'Default') return DEFAULT_ENVIRONMENTS.map((e) => ({ ...e }))
+  return list ?? []
+}
+// With none set, everything is one environment of its own ('default', where data has always been filed),
+// with no picker on the map; addresses and errors still have somewhere to go.
+export const ONLY_ENVIRONMENT: Environment = { id: 'default', name: 'Default' }
+// A workspace with no environments gets Production once a node is added to it (by hand or by Claude):
+// one environment, keeping the id 'default' its data is already filed under.
+export function withFirstEnvironment<T extends Pick<ProjectConfig, 'environments' | 'sections'>>(before: T | null, next: T): T {
+  if (configuredEnvironments(next.environments).length) return next
+  const had = new Set(before?.sections.map((c) => c.id) ?? [])
+  if (!next.sections.some((c) => c.source === 'user' && !had.has(c.id))) return next
+  return { ...next, environments: [{ ...DEFAULT_ENVIRONMENTS[0] }] }
+}
 export function environmentsOf(list: Environment[] | undefined): Environment[] {
-  if (!list?.length || (list.length === 1 && list[0].id === 'default' && list[0].name === 'Default')) return DEFAULT_ENVIRONMENTS.map((e) => ({ ...e }))
-  return list
+  const set = configuredEnvironments(list)
+  return set.length ? set : [{ ...ONLY_ENVIRONMENT }]
 }
 
 // The one picked, or the top one when the pick isn't in the list (removed, or another workspace's).

@@ -170,7 +170,7 @@ export function problems(c: unknown, id: string): string[] {
   }
   if (o.environments !== undefined) {
     const envs = Array.isArray(o.environments) ? o.environments : null
-    if (!envs?.length || envs.some((e) => !e || typeof e.id !== 'string' || !e.id || typeof e.name !== 'string')) out.push('"environments" must list at least one { id, name }, top of the stack first.')
+    if (!envs || envs.some((e) => !e || typeof e.id !== 'string' || !e.id || typeof e.name !== 'string')) out.push('"environments" must be a list of { id, name }, top of the stack first (empty when none are set).')
     else if (new Set(envs.map((e) => e.id)).size !== envs.length) out.push('"environments" uses an id twice.')
   }
   const envIds = new Set((Array.isArray(o.environments) ? o.environments : []).map((e) => e?.id))

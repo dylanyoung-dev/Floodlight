@@ -14,7 +14,7 @@ import { emptyBody, repoKey, STRUCTURE_FILE, type DeviceRepo, type Origin, type 
 import { getSettings, oldRepoPath, saveSettings, setApiKey } from './settings'
 import { connect, connectionStatus, getConnection, setConnection } from './connections'
 import { ConnectPages } from './connectPage'
-import { environmentsOf, forEnvironment, pickEnvironment, type Environment } from '../shared/environments'
+import { environmentsOf, withFirstEnvironment, forEnvironment, pickEnvironment, type Environment } from '../shared/environments'
 import { listProjects, type SentryConnection } from './sentry'
 import { shotImage, signIn, signOut, takeScreenshots } from './screenshots'
 import { EXTENSIONS, type ScreenshotsNode } from '../shared/extensions'
@@ -333,7 +333,7 @@ function applyProject(config: ProjectConfig, origin: Origin): { ok: true; config
   if (!ws) return { error: 'No workspace is open.' }
   const issues = projects.problems(config, config.id)
   if (issues.length) return { error: issues.join('\n') }
-  rememberClones(ws.apply(projects.normalize(config), origin))
+  rememberClones(ws.apply(projects.normalize(withFirstEnvironment(active(), config)), origin))
   void refreshServices() // runs when a link to an outside service, or which extensions are on, changed
   return { ok: true, config: active()! }
 }

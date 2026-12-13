@@ -1,7 +1,7 @@
 import { testsOf, testFilesOf, coverageOf, type Coverage } from '../shared/extensions'
 import { addressOf, deploymentId, deploymentsOf, type Deployment } from '../shared/deployments'
 import type { ErrorsNode } from '../shared/extensions'
-import { environmentsOf } from '../shared/environments'
+import { configuredEnvironments, environmentsOf } from '../shared/environments'
 import { activate, deactivate, EXTENSIONS, type ExtensionId } from '../shared/extensions'
 import { enabledExtensions } from './extensions'
 import type { Pipeline, PipelineNote, Kind, KindRule, Edge, LinkKind, LinkTiming, Audience, MapLayout, NodeCategory, NodeRole, ProjectConfig, SectionConfig, Snapshot, Surface, Tech } from '../shared/types'
@@ -643,7 +643,7 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
               note: 'rescan reads it again now.'
             }
           : null,
-        environments: environmentsOf(project.environments).map((e) => ({ id: e.id, name: e.name })),
+        environments: configuredEnvironments(project.environments).map((e) => ({ id: e.id, name: e.name })),
         deployments: (project.deployments ?? []).map((d) => ({ ...d, nodes: project.sections.filter((c) => deploymentsOf(c).includes(d.id)).map((c) => c.id) })),
         groups,
         nodes,
@@ -749,7 +749,7 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
           : undefined
       return {
         name: project.name,
-        environments: environmentsOf(project.environments).map((e) => ({ ...e, leftOut: project.sections.filter((c) => c.notIn?.includes(e.id)).map((c) => c.id) })),
+        environments: configuredEnvironments(project.environments).map((e) => ({ ...e, leftOut: project.sections.filter((c) => c.notIn?.includes(e.id)).map((c) => c.id) })),
         deployments: (project.deployments ?? []).map((d) => ({ ...d, nodes: project.sections.filter((c) => deploymentsOf(c).includes(d.id)).map((c) => c.id) })),
         extensions: EXTENSIONS.filter((e) => !e.planned).map((e) => ({ id: e.id, name: e.name, category: e.category, on: on.has(e.id), ...(e.plugsInto ? { pluginOf: e.plugsInto } : {}), ...(e.service ? { service: e.service } : {}), ...(e.required ? { required: true } : {}), ...(e.requires ? { needs: e.requires } : {}), ...(on.has(e.id) && needsSetup(e) ? { needsConfiguration: needsSetup(e) } : {}), what: e.description })),
         testKindRules: project.kindRules.map((k) => ({ path: k.path, kind: k.kind, ...(k.section ? { node: k.section } : {}), ...(k.repo ? { repo: k.repo } : {}), ...(k.source ? { from: k.source } : {}) })),
@@ -766,14 +766,14 @@ export function callMapTool(ops: MapOps, name: string, a: Args): unknown {
     case 'set_environment_stack': {
       const raw = Array.isArray(a.environments) ? (a.environments as Args[]) : []
       if (!raw.length) throw new Error('Give at least one environment, the top of the stack first.')
-      const had = environmentsOf(project.environments)
+      const had = configuredEnvironments(project.environments)
       const taken = new Set<string>()
       const environments = raw.map((e) => {
         const name = str(e.name)
         if (!name) throw new Error('Every environment needs a name.')
         const want = str(e.id)
         if (want && !had.some((h) => h.id === want)) throw new Error(`No environment "${want}" to keep. Leave the id out for a new one. Ids now: ${had.map((h) => h.id).join(', ')}.`)
-        const id = want || freeId(slug(name) || 'env', new Set([...had.map((h) => h.id), ...taken]))
+        const id = want || (!had.length && !taken.size ? 'default' : freeId(slug(name) || 'env', new Set([...had.map((h) => h.id), ...taken]))) // the first one set keeps the data filed under 'default'
         if (taken.has(id)) throw new Error(`"${id}" is in the list twice.`)
         taken.add(id)
         const before = had.find((h) => h.id === id)

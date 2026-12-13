@@ -1,4 +1,4 @@
-import { environmentsOf, forEnvironment, pickEnvironment } from '../../shared/environments'
+import { configuredEnvironments, environmentsOf, forEnvironment, pickEnvironment } from '../../shared/environments'
 import { EnvironmentStack } from './flow/EnvironmentStack'
 import { BarLink, BarPick, BarSep } from './flow/chrome'
 import { PagePanel, PagesView, pageKey } from './extensions/pages'
@@ -130,7 +130,7 @@ export default function App(): JSX.Element {
   const environments = useMemo(() => environmentsOf(project?.environments), [project])
   const environment = pickEnvironment(environments, settings?.environment)
   const pickEnvironmentId = async (id: string): Promise<void> => setSettings(await window.floodlight.saveSettings({ environment: id }))
-  const envPick = (
+  const envPick = !configuredEnvironments(project?.environments).length ? null : (
     <EnvironmentStack environments={environments} current={environment} onPick={(id) => void pickEnvironmentId(id)} leftOut={(id) => project?.sections.filter((c) => c.enabled && c.notIn?.includes(id)).length ?? 0} />
   )
   // The read with the configuration applied, so a change made on the map shows before the next read
@@ -453,7 +453,7 @@ export default function App(): JSX.Element {
                 }
               />
             ) : (
-            <FlowMap envPick={focusPages ? <>{envPick}<BarSep />{innerSwitch}</> : envPick} snapshot={snapshot} project={project} drift={drift} lens={lens} lenses={lenses} onLens={setLensId} selected={selected} onSelect={select} focus={focus} onFocus={openMap} onConfig={changeConfig} onAdded={setAdded} pipelines={pipelines} groupBy={mapView} pickedLinks={pickedLinks} onPickLinks={pickLinks} schemaNodes={schemaNodes} />
+            <FlowMap envPick={focusPages ? (envPick ? <>{envPick}<BarSep />{innerSwitch}</> : innerSwitch) : envPick} snapshot={snapshot} project={project} drift={drift} lens={lens} lenses={lenses} onLens={setLensId} selected={selected} onSelect={select} focus={focus} onFocus={openMap} onConfig={changeConfig} onAdded={setAdded} pipelines={pipelines} groupBy={mapView} pickedLinks={pickedLinks} onPickLinks={pickLinks} schemaNodes={schemaNodes} />
             )}
             {pickedLinks && project && (
               <LinkPanel

@@ -2,7 +2,7 @@ import type { Edge, KindRule, MapLayout, PipelineNote, ProjectConfig, RepoRef, S
 import { emptyLayout } from './types'
 import type { NodeSchema } from './schema'
 import type { ExtensionId } from './extensions'
-import { environmentsOf, type Environment } from './environments'
+import type { Environment } from './environments'
 import type { Deployment } from './deployments'
 
 // Floodlight keeps a map in three levels, each stored and versioned its own way:
@@ -108,7 +108,7 @@ export const emptyBody = (name: string): WorkspaceBody => ({
   lineEdits: {},
   removed: { nodes: [], lines: [] },
   layout: emptyLayout(),
-  environments: environmentsOf(undefined)
+  environments: []
 })
 
 export const bodyOf = (f: WorkspaceBody): WorkspaceBody => Object.fromEntries(BODY_KEYS.map((k) => [k, f[k]])) as unknown as WorkspaceBody
@@ -123,7 +123,7 @@ export function normalizeBody(raw: Partial<WorkspaceBody>): WorkspaceBody {
     removed: { ...e.removed, ...raw.removed },
     layout: { ...emptyLayout(), ...raw.layout },
     snapshots: Object.fromEntries(Object.entries(raw.snapshots ?? {}).map(([k, s]) => [k, normalizeStructure(s)])),
-    environments: environmentsOf(raw.environments)
+    environments: Array.isArray(raw.environments) ? raw.environments : []
   } as WorkspaceBody
 }
 export function normalizeStructure(raw: Partial<Structure> | null | undefined): Structure {
@@ -279,7 +279,7 @@ export function route(levels: Levels, next: ProjectConfig, origin: Origin): Rout
   body.name = next.name
   if (next.extensions?.off?.length || next.extensions?.on?.length) body.extensions = extensionsOf(next.extensions)
   else delete body.extensions
-  if (next.environments?.length) body.environments = next.environments.map((e) => ({ ...e }))
+  if (next.environments) body.environments = next.environments.map((e) => ({ ...e }))
   if (next.deployments?.length) body.deployments = next.deployments.map((d) => clean({ ...d }) as Deployment)
   else delete body.deployments
   if (next.pipelines?.length) body.pipelines = next.pipelines.map((x) => clean(structuredClone(x)) as PipelineNote)
