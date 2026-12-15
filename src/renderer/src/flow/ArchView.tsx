@@ -8,7 +8,7 @@ import { archNodeTypes, type ArchCtx } from './archNodes'
 import { edgeTypes, type FlowEdgeT } from './nodes'
 import { Maximize, Workflow } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { BarIcon, BarPick, BarSep, Canvas, KeyLine, LensPick, MapBar, MapControls, MapTool, Waiting } from './chrome'
+import { BarSep, Canvas, KeyLine, LensPick, MapBar, MapControls, MapTool, ViewMenu, Waiting } from './chrome'
 import type { MapLens } from '../extensions/types'
 import { viewsFor } from '../extensions'
 
@@ -261,89 +261,66 @@ export default function ArchView({ snapshot, project, links: archLinks, selected
               <BarSep />
             </>
           )}
-          <BarIcon
-            onClick={() => setDir((d) => (d === 'RIGHT' ? 'DOWN' : 'RIGHT'))}
-            title={dir === 'RIGHT' ? 'Flowing left to right: click for top to bottom' : 'Flowing top to bottom: click for left to right'}
-            aria-label={dir === 'RIGHT' ? 'Flow left to right (switch to top to bottom)' : 'Flow top to bottom (switch to left to right)'}
-          >
-            {dir === 'RIGHT' ? <Workflow className="-rotate-90" /> : <Workflow />}
-          </BarIcon>
-          <BarSep />
-          <BarPick
-            label="Collapse"
-            display={by === 'platform' ? 'Providers' : by === 'type' ? 'Types' : by === 'deployment' ? 'Deployments' : 'Nothing'}
-            value={by}
-            onChange={setBy}
-            options={[
-              { value: 'platform', label: 'Providers (AWS, Cloudflare, Vercel)' },
-              { value: 'type', label: 'Types (Functions, Database…)' },
-              { value: 'deployment', label: 'Deployments (each Vercel project, stack…)' },
-              { value: 'none', label: 'Nothing' }
-            ]}
-          />
           {!cicd && (
             <>
-              <BarSep />
-              <BarPick
-                label="Links"
-                title="Grouped: a node's links to several nodes of one kind (its databases, the outside services it calls) are one line to a chip; open a chip for its links one by one"
-                display={linksMode === 'all' ? 'All' : openLinks.size ? `Grouped (${openLinks.size} open)` : 'Grouped'}
-                value={linksMode === 'grouped' && openLinks.size ? 'regroup' : linksMode}
-                onChange={(v) => v !== 'regroup' && pickLinks(v === 'all' ? 'all' : 'grouped')}
-                options={[
-                  { value: 'grouped', label: openLinks.size ? 'Grouped by kind (close the opened ones)' : 'Grouped by kind' },
-                  ...(linksMode === 'grouped' && openLinks.size ? [{ value: 'regroup', label: 'Grouped (keep the opened ones open)' }] : []),
-                  { value: 'all', label: 'All, one by one' }
-                ]}
-              />
-            </>
-          )}
-          <BarSep />
-          <BarPick
-            label="Integrations"
-            title="Third-party services the product connects to for its customers (set a node's classification in its pane)"
-            display={integrations ? 'Shown' : `Hidden (${count('integration')})`}
-            value={integrations ? 'shown' : 'hidden'}
-            onChange={(v) => setIntegrations(v === 'shown')}
-            options={[
-              { value: 'hidden', label: 'Hidden' },
-              { value: 'shown', label: 'Shown' }
-            ]}
-          />
-          <BarSep />
-          <BarPick
-            label="Code & tooling"
-            title="Shared libraries, test suites and scripts: part of the code, not the running system"
-            display={code ? 'Shown' : `Hidden (${count('code')})`}
-            value={code ? 'shown' : 'hidden'}
-            onChange={(v) => pickCode(v === 'shown')}
-            options={[
-              { value: 'hidden', label: 'Hidden' },
-              { value: 'shown', label: 'Shown' }
-            ]}
-          />
-          {!cicd && (
-            <>
-              <BarSep />
               <LensPick lens={lens} lenses={lenses} onLens={onLens} />
+              <BarSep />
             </>
           )}
-          <BarSep />
           <KeyLine tone="real">{cicd ? 'deploys' : 'real'}</KeyLine>
           <KeyLine tone="mocked">{cicd ? 'runs checks' : 'mocked'}</KeyLine>
         </MapBar>
         <MapControls
           tools={
-            <MapTool onClick={() => void flow.fitView({ ...FIT, duration: 300 })} aria-label="Fit to screen" title="Fit to screen">
-              <Maximize />
-            </MapTool>
+            <>
+              <MapTool onClick={() => void flow.fitView({ ...FIT, duration: 300 })} aria-label="Fit to screen" title="Fit to screen">
+                <Maximize />
+              </MapTool>
+              <MapTool
+                onClick={() => setDir((d) => (d === 'RIGHT' ? 'DOWN' : 'RIGHT'))}
+                title={dir === 'RIGHT' ? 'Flowing left to right: click for top to bottom' : 'Flowing top to bottom: click for left to right'}
+                aria-label={dir === 'RIGHT' ? 'Flow left to right (switch to top to bottom)' : 'Flow top to bottom (switch to left to right)'}
+              >
+                {dir === 'RIGHT' ? <Workflow className="-rotate-90" /> : <Workflow />}
+              </MapTool>
+              <ViewMenu
+                options={[
+                  {
+                    label: 'Collapse',
+                    value: by,
+                    onChange: (v) => setBy(v as CollapseBy),
+                    options: [
+                      { value: 'platform', label: 'Providers' },
+                      { value: 'type', label: 'Types' },
+                      { value: 'deployment', label: 'Deployments' },
+                      { value: 'none', label: 'Nothing' }
+                    ]
+                  },
+                  ...(cicd
+                    ? []
+                    : [
+                        {
+                          label: 'Links',
+                          value: linksMode,
+                          onChange: (v: string) => pickLinks(v === 'all' ? 'all' : 'grouped'),
+                          options: [
+                            { value: 'grouped', label: openLinks.size ? `Grouped by kind (${openLinks.size} open)` : 'Grouped by kind' },
+                            { value: 'all', label: 'All, one by one' }
+                          ]
+                        }
+                      ]),
+                  { label: 'Integrations', value: integrations ? 'shown' : 'hidden', onChange: (v) => setIntegrations(v === 'shown'), options: [{ value: 'shown', label: 'Shown' }, { value: 'hidden', label: `Hidden (${count('integration')})` }] },
+                  { label: 'Code & tooling', value: code ? 'shown' : 'hidden', onChange: (v) => pickCode(v === 'shown'), options: [{ value: 'shown', label: 'Shown' }, { value: 'hidden', label: `Hidden (${count('code')})` }] }
+                ]}
+              />
+            </>
           }
           help={
             cicd
               ? { title: 'The CI/CD map', items: ['Select a workflow or a node to light up what connects them.', 'Scroll to zoom; drag the background to move around.'] }
               : {
                   title: 'The flow map',
-                  items: ['Hover or select a node to light up its links.', "A group's open button opens it into its nodes; the button on the box closes it again.", 'Double-click a node to open its own map.', 'Collapse, in the bar above, groups nodes by provider, type or deployment.', "Links are grouped by the kind of node at their other end (Data · 4): hover a group, or a node, to see where they go; its open button shows them one by one. Links, in the bar, switches to all of them.", 'Scroll to zoom; drag the background to move around.']
+                  items: ['Hover or select a node to light up its links.', "A group's open button opens it into its nodes; the button on the box closes it again.", 'Double-click a node to open its own map.', 'The arrow tool, under the map’s tools, switches left to right and top to bottom; View settings set what collapses into groups (provider, type or deployment) and what’s shown.', "Links are grouped by the kind of node at their other end (Data · 4): hover a group, or a node, to see where they go; its open button shows them one by one. View settings → Links switches to all of them.", 'Scroll to zoom; drag the background to move around.']
                 }
           }
           hint={cicd ? `${pipelines.length} workflows${untouched ? ` · ${untouched} untouched nodes left out` : ''}` : undefined}

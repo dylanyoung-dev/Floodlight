@@ -1,11 +1,11 @@
-import { CircleHelp } from 'lucide-react'
+import { CircleHelp, Settings2 } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import Musing from '../components/Musing'
 import type { MapLens } from '../extensions/types'
 import { forwardRef, type ComponentProps, type ReactNode } from 'react'
 import { Panel } from '@xyflow/react'
 import { ChevronDown } from 'lucide-react'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 
 // What sits over every map canvas (the flow view, the layer maps, a saved flow, a schema): the bar at the
@@ -124,6 +124,40 @@ export function MapControls({ tools, help, hint }: { tools: ReactNode; help?: Ma
       </div>
       {hint && <span className="text-xs leading-4 text-muted-foreground">{hint}</span>}
     </Panel>
+  )
+}
+
+// A map's view options, behind a settings button among its tools: each a heading and its choices.
+export interface ViewOption {
+  label: string
+  value: string
+  options: { value: string; label: string }[]
+  onChange: (v: string) => void
+}
+export function ViewMenu({ options }: { options: ViewOption[] }): JSX.Element {
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <MapTool aria-label="View settings" title="View settings" className="data-[state=open]:text-lime">
+          <Settings2 />
+        </MapTool>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="right" align="end" className="w-60" onEscapeKeyDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+        {options.map((o, i) => (
+          <div key={o.label}>
+            {i > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuLabel>{o.label}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={o.value} onValueChange={o.onChange}>
+              {o.options.map((x) => (
+                <DropdownMenuRadioItem key={x.value} value={x.value} onSelect={(e) => e.preventDefault()}>
+                  {x.label}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </div>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
