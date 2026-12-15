@@ -207,7 +207,14 @@ export async function fetchCommit(url: string, sha: string, branch: string | und
     if (!(await has())) fail(new Error(`Couldn't get commit ${sha.slice(0, 7)} of ${url}: the server only gives out its branches' latest commits, and ${branch ?? 'its default branch'} has moved on.`))
   }
   const head = await git(dir, ['rev-parse', '-q', '--verify', 'HEAD']).catch(() => '')
-  if (head.trim() !== sha) await git(dir, ['-c', 'advice.detachedHead=false', 'checkout', '-q', '-f', '--detach', sha], 300_000)
+  if (head.trim() === sha) return
+  // Long paths on, and a file the disk won't take (too long, a reserved name) doesn't stop the copy:
+  // Floodlight reads the commit from git's objects, not from the files on disk.
+  try {
+    await git(dir, ['-c', 'advice.detachedHead=false', '-c', 'core.longpaths=true', 'checkout', '-q', '-f', '--detach', sha], 300_000)
+  } catch {
+    await git(dir, ['update-ref', '--no-deref', 'HEAD', sha])
+  }
 }
 
 // A copy's files at its commit: the listing, and one file's text (null when it isn't there or is binary).

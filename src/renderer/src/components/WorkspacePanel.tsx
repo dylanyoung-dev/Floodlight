@@ -418,7 +418,7 @@ function ConnectRepo({ open, onDone }: { open: boolean; onDone: (r: (Handoff & {
           <DialogDescription>Floodlight adds it to the workspace, then hands it to Claude to map. The map fills in as Claude works.</DialogDescription>
         </DialogHeader>
         <form
-          className="flex flex-col gap-4"
+          className="flex min-w-0 flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault()
             if (url.trim() && !busy) void connect()
@@ -491,7 +491,7 @@ function ConnectRepo({ open, onDone }: { open: boolean; onDone: (r: (Handoff & {
             <Checkbox checked={launch} onCheckedChange={(c) => setLaunch(c === true)} />
             Start Claude Code to map it
           </Label>
-          {error && <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div>}
+          {error && <div className="max-h-40 overflow-y-auto rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive [overflow-wrap:anywhere]">{error}</div>}
           <DialogFooter>
             <Button variant="ghost" onClick={() => onDone(null)}>
               Cancel
