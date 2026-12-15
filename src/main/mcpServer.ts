@@ -2,9 +2,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes, timingSafeEqual } from 'crypto'
 import { rmSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
-import { MAP_TOOLS, NeedsConnection, callMapTool, type MapOps } from './mapTools'
+import { NeedsConnection, callMapTool, type MapOps } from './mapTools'
 import type { ConnectRequest } from './connectPage'
-import { PROMPTS, RESOURCES, WORKSPACE_TOOLS, WORKSPACE_TOOL_NAMES, callWorkspaceTool, promptText, skillText, type WorkspaceOps } from './workspaceTools'
+import { PROMPTS, RESOURCES, promptText, skillText, type WorkspaceOps } from './workspaceTools'
+import { INSTRUCTIONS, TOOLS, describeAction, runAction, searchActions } from './actions'
 import { log } from './log'
 
 // An MCP server for Claude (Claude Desktop or Claude Code): the active project's architectural map, its
@@ -19,9 +20,17 @@ import { log } from './log'
 
 const PROTOCOL = '2025-11-25'
 const MAX_BODY = 1024 * 1024
-const TOOLS = [...WORKSPACE_TOOLS, ...MAP_TOOLS]
 type Args = Record<string, unknown>
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
+// run_action's arguments, also when a client sends them as a JSON string.
+const parsed = (v: unknown): unknown => {
+  if (typeof v !== 'string') return v ?? {}
+  try {
+    return JSON.parse(v)
+  } catch {
+    return v
+  }
+}
 
 export class McpServer {
   private server: Server | null = null
@@ -55,7 +64,6 @@ export class McpServer {
     const port = typeof addr === 'object' && addr ? addr.port : 0
     this.server = server
     writeFileSync(this.infoFile, JSON.stringify({ port, token: this.token, pid: process.pid }), { mode: 0o600 })
-    // The tool list, kept after quitting, so the bridge can list the tools while the app is closed.
     // The tools, prompts and the mapping skill, kept after quitting, so the bridge can offer them while the app is closed.
     writeFileSync(join(dirname(this.infoFile), 'mcp-tools.json'), JSON.stringify({ tools: TOOLS, prompts: PROMPTS, resources: RESOURCES, skill: skillText() }))
     log.info(`mcp: listening on 127.0.0.1:${port} (local only, for Claude)`)
@@ -69,6 +77,15 @@ export class McpServer {
     } catch {
       /* gone already */
     }
+  }
+
+  // The four tools. A name from an older tool list (a session started before the actions) runs as that action.
+  private async call(name: string, args: Args): Promise<unknown> {
+    if (name === 'get_map') return callMapTool(this.ops, name, args)
+    if (name === 'search_actions') return searchActions(str(args.query))
+    if (name === 'describe_action') return describeAction(str(args.name))
+    if (name === 'run_action') return runAction(this.ops, str(args.name), parsed(args.arguments))
+    return runAction(this.ops, name, args)
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -108,8 +125,7 @@ export class McpServer {
           protocolVersion: str(msg.params?.protocolVersion) || PROTOCOL,
           capabilities: { tools: { listChanged: true }, prompts: {}, resources: {} },
           serverInfo: { name: 'floodlight', version: this.ops.version },
-          instructions:
-            "Floodlight's architectural map of the open workspace: its repos, and the nodes (apps, services, functions, datastores, outside services) and lines between them, each with a type and a stack, test counts and coverage. You build the map by reading the code: before mapping a repo (onboarding, adding a repository, refreshing a read only repo, a watched repo's change), read get_guidance, which has the steps (the floodlight-mapping skill) and the current settings; the prompts onboard, add_repository and refresh start those tasks. get_map shows the map; get_node_types lists the types and services. create_node, update_node, remove_node, create_group, update_group and delete_group change the map, link_nodes and unlink_nodes draw or remove lines (and describe them), set_node_schema gives a database its schema, and save_flow / show_flow answer a question about the platform as numbered steps across the map's nodes. Structure (nodes, lines inside a repo, schemas) goes to the repo's snapshot (read only repos) or to a pull request (watched repos: open_pull_request); names, groups, labels and lines between repos go to the workspace. Call save_changes with a note when a piece of work is done: your calls since the last save become one workspace version. The Floodlight window shows changes at once."
+          instructions: INSTRUCTIONS
         })
       case 'ping':
         return reply({})
@@ -138,7 +154,7 @@ export class McpServer {
         const name = str(msg.params?.name)
         const args = (msg.params?.arguments ?? {}) as Args
         try {
-          const out = WORKSPACE_TOOL_NAMES.has(name) ? await callWorkspaceTool(this.ops, name, args) : await callMapTool(this.ops, name, args)
+          const out = await this.call(name, args)
           this.ops.afterCall?.()
           return reply({ content: [{ type: 'text', text: JSON.stringify(out, null, 1) }] })
         } catch (err) {
@@ -153,7 +169,7 @@ export class McpServer {
             const shown = this.ops.openConfigure?.(err.plugin) ?? false
             const where = `in Floodlight: workspace configuration → Extensions → ${err.service} → Configure`
             return reply({
-              content: [{ type: 'text', text: `${err.service} isn't connected on this device. Ask the person to set it ${where}${shown ? ' (Floodlight has opened it in its window)' : ''}. The secret goes into Floodlight there, on this device, encrypted. Then call connect_service again to check. Never ask them for the token or accept one in the chat.` }],
+              content: [{ type: 'text', text: `${err.service} isn't connected on this device. Ask the person to set it ${where}${shown ? ' (Floodlight has opened it in its window)' : ''}. The secret goes into Floodlight there, on this device, encrypted. Then run connect_service again (run_action) to check. Never ask them for the token or accept one in the chat.` }],
               isError: true
             })
           }

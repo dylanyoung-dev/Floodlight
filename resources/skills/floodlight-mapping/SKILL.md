@@ -10,6 +10,22 @@ outside services, shared packages) and **lines** between them. You build that ma
 Floodlight has no parsers for this: you are the mapper. These steps are the same whoever runs them (Claude
 in a terminal or desktop app now, a built-in agent later); only the runner changes.
 
+## How the tools work
+
+Floodlight's MCP server has four tools: `get_map`, `search_actions`, `describe_action` and `run_action`.
+Everything else named in this skill (`create_node`, `link_nodes`, `save_changes`, …) is an **action**:
+
+1. **`search_actions { query }`** finds it by what you want to do ("deploy", "link", "rescan"); an empty
+   query lists every action by kind (map, nodes, links, groups, deployments, environments, rescan, CI/CD,
+   schemas, flows, workspace, repos, configuration).
+2. **`describe_action { name }`** gives its arguments (a JSON schema), what it returns and an example.
+3. **`run_action { name, arguments }`** runs it, e.g. `run_action { name: "create_node", arguments: { name:
+   "Billing API", group: "interfaces" } }`.
+
+Arguments are checked strictly: an unknown field, a wrong type or a missing required field is refused and
+nothing changes, so read the error and fix the call. New actions appear without restarting your session:
+search before deciding something can't be done.
+
 ## The three levels (where your changes go)
 
 - **Structure**: a repo's nodes, lines inside it, test-counting rules (`paths`, `imports`) and schemas.
@@ -23,7 +39,7 @@ in a terminal or desktop app now, a built-in agent later); only the runner chang
   line labels, what's hidden. One file, shared by everyone on the workspace.
 - **Personal**: each device's own: where repos are cloned on it, saved flows. Never shared.
 
-The tools route each change to the right level for you: `create_node`, `update_node`, `link_nodes` and
+The actions route each change to the right level for you: `create_node`, `update_node`, `link_nodes` and
 the rest write structure into the repo's snapshot (read only) or its pending change (watched), and names,
 descriptions, groups and labels into the workspace. A line between nodes of two different repos is
 always a workspace line.
@@ -57,7 +73,7 @@ with this machine's git and reads it there, and so do you.
 1. **`create_workspace { name, repo_url }`** (or, into the open workspace, `add_repository { url, mode:
    "readonly" }`). Floodlight finds the default branch's latest commit, fetches only that commit, pins the
    repo to it read only, reads it once, and returns the commit and the top of the file tree. If git on this
-   machine can't reach the repo, the tool says so in plain words: tell the person. Never ask them for
+   machine can't reach the repo, the action says so in plain words: tell the person. Never ask them for
    credentials or a token: git's own access is the only way in.
 2. **Read it** with `repo_tree { repo, path?, depth? }` (paged; folders past `depth` come back with a file
    count, so start shallow and go into what matters) and `read_file { repo, path, start_line?, end_line? }`
@@ -66,7 +82,7 @@ with this machine's git and reads it there, and so do you.
 3. **Build the map**: nodes (`create_node` with `repo` and a `group`, `type`, `stack`, `blurb`), lines
    (`link_nodes`), and schemas (`set_node_schema`), as in **Add a repository** steps 3 to 6.
 4. **Write the plugin rules** with `set_plugin_rules { repo, plugin, rules }`. Floodlight's runners follow
-   them at the pinned commit, and the tool returns what they found:
+   them at the pinned commit, and the action returns what they found:
    - `code`: the paths each node owns, `{ "<node id>": ["apps/web/", "packages/ui/"] }`. A node's source
      files, tests and pages are the files under its paths.
    - `testing`: test kind rules, `[{ "path": "e2e/smoke", "kind": "smoke" }, …]` (unit, smoke,
