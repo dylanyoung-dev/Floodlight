@@ -2,6 +2,7 @@ import { testsOf, coverageOf, reachOf } from '../../../shared/extensions'
 import type { Audience, Counts, Edge as MapEdge, Kind, LayerId, MapLayout, MapView, Snapshot, Surface } from '../../../shared/types'
 import { AUDIENCES, KINDS, LAYERS, kindsCovered, total } from '../../../shared/types'
 import { fmt } from '../util'
+import { CLOUD_PARTS, shownStack } from './clouds'
 
 // Lays out a snapshot on the canvas with the design's grid (FlowMap.dc.html): 200×84 cards on a 216px
 // column pitch, 148px dashed zones, 20px between zones, 76px between rows. Rows below the top one are
@@ -97,14 +98,11 @@ function textWidth(text: string, font: string, perChar: number): number {
 // padding 3px 9px and a 1px border around "name count", the count in 11px mono.
 // Logos before a chip's name: 11px each, 6px apart, then 5px before the name. TechIcons draws them.
 const logosWidth = (s: Surface): number => {
-  const stack = s.tech?.stack ?? []
-  const specific = stack.some((x) => x !== 'AWS' && AWS_PARTS.has(x))
-  const n = stack.filter((x) => (LOGO.has(x) || AWS_PARTS.has(x)) && !(x === 'AWS' && specific)).length
+  const n = shownStack(s.tech?.stack ?? []).filter((x) => LOGO.has(x) || CLOUD_PARTS[x]).length
   return n ? n * 11 + (n - 1) * 6 + 5 : 0
 }
-// Kept in step with TechIcons' BRAND and AWS maps.
-const LOGO = new Set(['Next.js', 'Cloudflare Workers', 'Cloudflare', 'Neon', 'Postgres', 'Supabase', 'PlanetScale', 'React', 'Vite', 'Remix', 'Astro', 'Nuxt', 'SvelteKit', 'Hono', 'Express', 'Fastify', 'Clerk', 'Anthropic', 'Sanity', 'Stripe', 'Redis', 'Sentry'])
-const AWS_PARTS = new Set(['AWS', 'DynamoDB', 'S3', 'SES', 'KMS', 'AWS Lambda', 'RDS', 'SQS', 'SNS'])
+// Kept in step with TechIcons' BRAND map (the clouds' services are in clouds.ts).
+const LOGO = new Set(['Next.js', 'Cloudflare Workers', 'Cloudflare', 'Neon', 'Postgres', 'Supabase', 'PlanetScale', 'React', 'Vite', 'Remix', 'Astro', 'Nuxt', 'SvelteKit', 'Hono', 'Express', 'Fastify', 'Clerk', 'Anthropic', 'Sanity', 'Stripe', 'Redis', 'Sentry', 'Firebase'])
 
 export const chipWidth = (s: Surface): number =>
   Math.ceil(20 + logosWidth(s) + textWidth(`${s.name} `, '12px "Geist Variable", sans-serif', 6.6) + textWidth(chipText(s), '11px "Geist Mono Variable", monospace', 6.6))

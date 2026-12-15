@@ -560,7 +560,9 @@ export const TECH_SERVICES: { group: string; items: string[] }[] = [
   { group: 'Frameworks', items: ['Next.js', 'React', 'Vite', 'Remix', 'Astro', 'Nuxt', 'SvelteKit', 'Hono', 'Express', 'Fastify', 'Playwright'] },
   { group: 'Cloudflare', items: ['Cloudflare', 'Cloudflare Workers'] },
   { group: 'AWS', items: ['AWS', 'AWS Lambda', 'DynamoDB', 'S3', 'SES', 'KMS', 'RDS', 'SQS', 'SNS'] },
+  { group: 'Azure', items: ['Azure', 'Azure Functions', 'App Service', 'Static Web Apps', 'Container Apps', 'AKS', 'Azure SQL', 'Cosmos DB', 'Azure Database for PostgreSQL', 'Azure Cache for Redis', 'Blob Storage', 'Service Bus', 'Event Grid', 'Event Hubs', 'Key Vault', 'Azure OpenAI', 'API Management', 'Front Door', 'Application Insights', 'Logic Apps'] },
+  { group: 'Google Cloud', items: ['Google Cloud', 'Cloud Run', 'Cloud Functions', 'App Engine', 'GKE', 'Compute Engine', 'Cloud SQL', 'Firestore', 'Cloud Spanner', 'Bigtable', 'BigQuery', 'Cloud Storage', 'Pub/Sub', 'Memorystore', 'Secret Manager', 'Cloud KMS', 'Vertex AI', 'Cloud Tasks', 'Cloud Scheduler', 'Firebase'] },
   { group: 'Data', items: ['Postgres', 'Neon', 'Supabase', 'PlanetScale', 'Redis'] },
-  { group: 'Hosts', items: ['Vercel', 'Netlify', 'Fly.io', 'Render', 'Google Cloud'] },
+  { group: 'Hosts', items: ['Vercel', 'Netlify', 'Fly.io', 'Render'] },
   { group: 'Services', items: ['Clerk', 'Anthropic', 'OpenAI', 'AI SDK', 'Sanity', 'Stripe', 'Sentry'] }
 ]
